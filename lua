@@ -2928,6 +2928,7 @@ end
 -- and the camera sits over your right shoulder
 local CTRL_OFFSET, CTRL_ICON = Vector3.new(1.75, 0, 0), "rbxasset://textures/MouseLockedCursor.png"
 local ctrlLock, ctrlSaved = false, nil -- ctrlSaved: what was there before, to put back
+local ctrlReady = false -- the Ctrl key only works after ;ctrllock
 local function ctrlStep()
 	-- the mouse is free while you use the command bar or settings
 	local free = settings.Visible or bar.Visible or typing ~= nil or UIS:GetFocusedTextBox() ~= nil
@@ -3075,12 +3076,17 @@ add("hsoffset", "hsoffset <x> <y> <z> - adjust the spot", function(x, y, z)
 end)
 add("coords", "coords - show position", function() notify(tostring(root().Position)) end)
 local function ctrlLockOn()
+	ctrlReady = true
 	setCtrlLock(true)
 	notify("Ctrl lock on - press "..(keys.CtrlLock == NONE and "(no key set)" or keys.CtrlLock.Name).." to switch")
 end
-local function ctrlLockOff() setCtrlLock(false); notify("Ctrl lock off") end
-add("ctrllock", "ctrllock - shift lock on the Ctrl key", ctrlLockOn)
-add("unctrllock", "unctrllock - turn ctrl lock off", ctrlLockOff)
+local function ctrlLockOff()
+	ctrlReady = false -- Ctrl does nothing until ;ctrllock again
+	setCtrlLock(false)
+	notify("Ctrl lock off")
+end
+add("ctrllock", "ctrllock - turn on, then Ctrl switches it", ctrlLockOn)
+add("unctrllock", "unctrllock - off, Ctrl does nothing", ctrlLockOff)
 add("shiftlock", "shiftlock - same as ctrllock", ctrlLockOn)
 add("unshiftlock", "unshiftlock - same as unctrllock", ctrlLockOff)
 add("fov", "fov <n> - field of view", function(a) change(camera, "FieldOfView", math.clamp(num(a,70),1,120)) end)
@@ -3266,6 +3272,7 @@ local tabResets = {
 		setSitOffset()
 	end,
 	["Camera and screen"] = function()
+		ctrlReady = false
 		setCtrlLock(false)
 		undo(camera, "FieldOfView")
 		undo(player, "CameraMaxZoomDistance", "CameraMode")
@@ -3515,7 +3522,7 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		ftpGo()
 	elseif sitState.active and i.KeyCode == keys.Unsit then
 		unsit("Stopped sitting")
-	elseif i.KeyCode == keys.CtrlLock and not flying then -- flying uses Left Ctrl to go down
+	elseif ctrlReady and i.KeyCode == keys.CtrlLock and not flying then -- flying uses Left Ctrl to go down
 		setCtrlLock(not ctrlLock)
 	elseif i.KeyCode == keys.Fly then
 		setFly(not flying, "normal")
@@ -3570,6 +3577,7 @@ end))
 gui.Destroying:Connect(function()
 	for _, connection in ipairs(connections) do connection:Disconnect() end
 	unsit()
+	ctrlReady = false
 	setCtrlLock(false)
 	if flying then setFly(false) end
 	setNoclip(false)
@@ -3583,6 +3591,6 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v23 loaded - press "..keys.Open.Name)
+	notify("Command bar v24 loaded - press "..keys.Open.Name)
 	autoSaveLoop()
 end)
