@@ -1,1 +1,1 @@
-.
+loadstring(game:HttpGet('https://raw.githubusercontent.com/18drsl-bot/command-bar/refs/heads/main/lua'))()
