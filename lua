@@ -100,15 +100,18 @@ do -- drag the title bar to move the window
 	end))
 end
 local close = make("TextButton", {Size=UDim2.new(0,30,0,30), Position=UDim2.new(1,-30,0,0), Text="X"}, settings)
-local keyTab = make("TextButton", {Size=UDim2.new(1/4,0,0,30), Position=UDim2.new(0,0,0,30), Text="Keybinds"}, settings)
-local cmdTab = make("TextButton", {Size=UDim2.new(1/4,0,0,30), Position=UDim2.new(1/4,0,0,30), Text="Commands"}, settings)
-local optTab = make("TextButton", {Size=UDim2.new(1/4,0,0,30), Position=UDim2.new(2/4,0,0,30), Text="Options"}, settings)
-local customTab = make("TextButton", {Size=UDim2.new(1/4,0,0,30), Position=UDim2.new(3/4,0,0,30), Text="Customize"}, settings)
+local keyTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(0,0,0,30), Text="Keybinds", TextSize=14}, settings)
+local cmdTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(1/5,0,0,30), Text="Commands", TextSize=14}, settings)
+local optTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(2/5,0,0,30), Text="Options", TextSize=14}, settings)
+local customTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(3/5,0,0,30), Text="Customize", TextSize=14}, settings)
+local terrainTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(4/5,0,0,30), Text="Baseplate", TextSize=14}, settings)
 local function page()
 	return make("ScrollingFrame", {Size=UDim2.new(1,0,1,-60), Position=UDim2.new(0,0,0,60),
 		AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(), ScrollBarThickness=4}, settings)
 end
-local keyPage, cmdPage, optPage, customPage, side = page(), page(), page(), page(), page()
+local keyPage, cmdPage, optPage, customPage, terrainPage, side = page(), page(), page(), page(), page(), page()
+local openTerrain -- builds the Baseplate tab the first time you open it
+local terrainTool, terrainSaved, terrainLoading
 side.Size = UDim2.new(0,130,1,-60)
 cmdPage.Size, cmdPage.Position = UDim2.new(1,-130,1,-60), UDim2.new(0,130,0,60)
 make("UIListLayout", {Padding=UDim.new(0,2), SortOrder=Enum.SortOrder.LayoutOrder}, side)
@@ -117,7 +120,7 @@ make("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder}, cmdPage)
 
 local refreshKeys
 local function paintTabs()
-	for id, t in pairs({keys={keyTab,keyPage}, cmds={cmdTab,cmdPage}, opts={optTab,optPage}, custom={customTab,customPage}}) do
+	for id, t in pairs({keys={keyTab,keyPage}, cmds={cmdTab,cmdPage}, opts={optTab,optPage}, custom={customTab,customPage}, terrain={terrainTab,terrainPage}}) do
 		local on = id == currentTab
 		t[2].Visible = on
 		t[1].BackgroundColor3, t[1].TextColor3 = on and fg or bg, on and bg or fg
@@ -130,6 +133,7 @@ local function showTab(name)
 	refreshKeys()
 	settings.Visible, bar.Visible = true, true -- opening settings or switching tabs brings the bar back
 	paintTabs()
+	if name == "terrain" then openTerrain() end
 end
 settings:GetPropertyChangedSignal("Visible"):Connect(function()
 	if settings.Visible then return end
@@ -142,6 +146,7 @@ keyTab.Activated:Connect(function() showTab("keys") end)
 cmdTab.Activated:Connect(function() showTab("cmds") end)
 optTab.Activated:Connect(function() showTab("opts") end)
 customTab.Activated:Connect(function() showTab("custom") end)
+terrainTab.Activated:Connect(function() showTab("terrain") end)
 close.Activated:Connect(function() settings.Visible = false end)
 gear.Activated:Connect(function()
 	if settings.Visible then settings.Visible = false else showTab("keys") end
@@ -198,8 +203,9 @@ end
 local look = {bg=BLACK, bg2=BLACK, text=WHITE, accent=WHITE, effect="None"} -- command bar colors
 local swatches = make("Frame", {Size=UDim2.new(1,-20,0,138), Position=UDim2.new(0,10,0,10),
 	BackgroundTransparency=1, BorderSizePixel=0}, customPage)
-local function isMenu(o) -- the bar, its message box and the theme buttons have their own colors
-	return not (o == bar or o:IsDescendantOf(bar) or o == status or o:IsDescendantOf(status) or o:IsDescendantOf(swatches))
+local function isMenu(o) -- the bar, its message box, the theme buttons and the Baseplate tab have their own colors
+	return not (o == bar or o:IsDescendantOf(bar) or o == status or o:IsDescendantOf(status) or o:IsDescendantOf(swatches)
+		or o:IsDescendantOf(terrainPage))
 end
 local menuTheme = "Black"
 local function paintMenu()
@@ -273,6 +279,7 @@ do
 		status.BackgroundColor3, status.TextColor3 = look.bg, look.text
 		for key, box in pairs(boxes) do box.Text = "#"..look[key]:ToHex():upper() end
 		if menuTheme == "Match bar" then paintMenu() end
+		if terrainTool then terrainTool.repaint() end
 	end
 
 	-- name, background, second background, text, outline, effect
@@ -382,8 +389,8 @@ do
 		hideAfter = tonumber(v:match("%d+")) -- nil when Off
 		active()
 	end)
-	row(optPage, 6, "Reset options").Activated:Connect(function()
-		for _, label in ipairs({"Menu theme","Fly speed","Notifications","Menu corners","Auto-hide bar"}) do options[label].set(nil) end
+	row(optPage, 7, "Reset options").Activated:Connect(function()
+		for _, label in ipairs({"Menu theme","Fly speed","Notifications","Menu corners","Auto-hide bar","Anti-fling"}) do options[label].set(nil) end
 		notify("Options reset")
 	end)
 	bar:GetPropertyChangedSignal("Visible"):Connect(active)
@@ -507,14 +514,28 @@ local function char() return player.Character end
 local function hum() return char() and char():FindFirstChildOfClass("Humanoid") end
 local function root() return char() and char():FindFirstChild("HumanoidRootPart") end
 
-local function find(name)
-	name = (name or ""):lower()
-	if name == "" then return end
+-- Everyone else whose display name or username matches, best match first (empty: everyone)
+local function matchPlayers(text)
+	text = (text or ""):lower():gsub("^@", "")
+	local list, rank = {}, {}
 	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= player and (p.Name:lower():sub(1,#name) == name or p.DisplayName:lower():sub(1,#name) == name) then
-			return p
+		local user, display = p.Name:lower(), p.DisplayName:lower()
+		local at = math.min(user:find(text, 1, true) or math.huge, display:find(text, 1, true) or math.huge)
+		if p ~= player and at < math.huge then
+			rank[p] = user == text and 1 or display == text and 2 or at == 1 and 3 or 4
+			table.insert(list, p)
 		end
 	end
+	table.sort(list, function(a, b)
+		if rank[a] ~= rank[b] then return rank[a] < rank[b] end
+		if a.DisplayName:lower() ~= b.DisplayName:lower() then return a.DisplayName:lower() < b.DisplayName:lower() end
+		return a.Name:lower() < b.Name:lower()
+	end)
+	return list
+end
+local function find(name)
+	if not name or name == "" then return end
+	return matchPlayers(name)[1]
 end
 
 local function tpTo(p)
@@ -541,6 +562,1681 @@ end
 local function unspin()
 	if spinner then spinner:Destroy(); spinner = nil end
 end
+
+---------------- Anti-fling ----------------
+-- Other players can't push you, and if something still launches you it puts you back
+local antiFling, ghosted, safeSpot, nextTidy = false, {}, nil, 0 -- ghosted: their parts that had collision on
+local function setAntiFling(on)
+	antiFling, safeSpot = on, nil
+	if not on then
+		for part in pairs(ghosted) do part.CanCollide = true end
+		ghosted = {}
+	end
+end
+option(optPage, 6, "Anti-fling", {"Off","On"}, function(v) setAntiFling(v == "On") end)
+
+local function antiFlingStep(ignoreSpeed)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= player and p.Character then
+			for _, part in ipairs(p.Character:GetDescendants()) do
+				if part:IsA("BasePart") and part.CanCollide then
+					ghosted[part] = true
+					part.CanCollide = false
+				end
+			end
+		end
+	end
+	if os.clock() >= nextTidy then -- forget parts of characters that are gone
+		nextTidy = os.clock() + 10
+		for part in pairs(ghosted) do
+			if not part.Parent then ghosted[part] = nil end
+		end
+	end
+	local h, r = hum(), root()
+	if ignoreSpeed or not (h and r) or h.Health <= 0 or h.Sit or r.Anchored then safeSpot = nil; return end
+	local v = r.AssemblyLinearVelocity
+	local sideways = Vector3.new(v.X, 0, v.Z).Magnitude
+	-- far above anything your own speed and jump can do; falling down fast is normal, so that is left alone
+	local flung = sideways > math.max(300, h.WalkSpeed * 2) or v.Y > math.max(300, h.JumpPower * 2)
+		or (not spinner and r.AssemblyAngularVelocity.Magnitude > 100)
+	if not flung then
+		safeSpot = r.CFrame
+	else
+		r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+		if safeSpot then r.CFrame = safeSpot end
+	end
+end
+
+---------------- Endless floor ----------------
+-- 5x5 huge tiles around you. Walking onto another tile moves the far ones ahead of you, never the ones near you.
+local TILE, ACROSS = 2048, 5
+local floorTiles, floorTop, floorX, floorZ = {}, 0, nil, nil
+local floorGone = -math.huge -- when the last floor was removed
+local function clearFloor()
+	if #floorTiles > 0 then floorGone = os.clock() end
+	for _, tile in ipairs(floorTiles) do tile:Destroy() end
+	floorTiles, floorX, floorZ = {}, nil, nil
+end
+local function moveFloor()
+	if #floorTiles == 0 or not root() then return end
+	local pos = root().CFrame.Position
+	local x, z = math.floor(pos.X / TILE + 0.5), math.floor(pos.Z / TILE + 0.5)
+	if x == floorX and z == floorZ then return end
+	floorX, floorZ = x, z
+	for i, tile in ipairs(floorTiles) do
+		local col, line = (i-1) % ACROSS, math.floor((i-1) / ACROSS)
+		local left, back = x - ACROSS // 2, z - ACROSS // 2
+		-- the one spot around you that this tile can take (its column and line never change)
+		local tx, tz = left + (col - left) % ACROSS, back + (line - back) % ACROSS
+		tile.CFrame = CFrame.new(tx * TILE, floorTop - 8, tz * TILE)
+	end
+end
+local floorColor = Color3.fromRGB(86,140,60)
+local function grassFloor(higher) -- higher: studs above your feet
+	clearFloor()
+	local r, leg = root(), char():FindFirstChild("Left Leg")
+	local feet = r.CFrame.Position.Y - r.Size.Y/2 - hum().HipHeight - (leg and leg.Size.Y or 0)
+	-- Just above the ground you stand on, so it covers the map's own baseplate.
+	-- Standing on the floor being replaced: same height again, or it would climb every time.
+	if not (os.clock() - floorGone < 0.5 and math.abs(feet - floorTop) < 0.15) then
+		floorTop = feet + 0.2 + (higher or 0)
+	end
+	for i = 1, ACROSS * ACROSS do
+		floorTiles[i] = make("Part", {Name="CommandBarFloor", Anchored=true, Size=Vector3.new(TILE,16,TILE),
+			Color=floorColor, Material=Enum.Material.Grass})
+	end
+	moveFloor()
+	for _, tile in ipairs(floorTiles) do tile.Parent = workspace end
+end
+-- What the Baseplate tab uses, so its Grass and ;infbaseplate are the same floor
+local floorControl = {
+	isOn = function() return #floorTiles > 0 end,
+	on = function(higher)
+		if not (hum() and root()) then return false end
+		grassFloor(higher)
+		return true
+	end,
+	off = clearFloor,
+	top = function() return floorTop end,
+	color = function(color)
+		floorColor = color
+		for _, tile in ipairs(floorTiles) do tile.Color = color end
+	end,
+}
+
+---------------- Baseplate tab ----------------
+-- The Terrain Converter script, inside the settings window instead of its own.
+-- A function of its own, because Luau allows only 200 locals in one.
+local function loadTerrain(page, saved, floor, onUnload)
+	local terrain = workspace:WaitForChild("Terrain")
+	local isTouch = UIS.TouchEnabled
+
+	local env = _G
+	if type(env.TerrainGUIUnload) == "function" then env.TerrainGUIUnload() end
+
+	-- ============================================================
+	-- CLEAN UP A PREVIOUS RUN
+	-- ============================================================
+
+	if env.TerrainGUIConns then
+		for _, c in ipairs(env.TerrainGUIConns) do
+			pcall(function() c:Disconnect() end)
+		end
+	end
+	env.TerrainGUIConns = {}
+	if env.TerrainAutoConverter then
+		pcall(function() env.TerrainAutoConverter:Disconnect() end)
+		env.TerrainAutoConverter = nil
+	end
+	local function track(conn)
+		table.insert(env.TerrainGUIConns, conn)
+		return conn
+	end
+
+	-- All spawned grass pieces live in this folder
+	local oldGrass = workspace:FindFirstChild("TerrainGrassBlades")
+	if oldGrass then oldGrass:Destroy() end
+	local grassFolder = Instance.new("Folder")
+	grassFolder.Name = "TerrainGrassBlades"
+	grassFolder.Parent = workspace
+
+	-- Remembers local baseplate visibility for exact restoration
+	env.TerrainOrigTrans = setmetatable({}, { __mode = "k" })
+	local origTrans = env.TerrainOrigTrans
+
+	-- ============================================================
+	-- SETTINGS
+	-- ============================================================
+
+	local CHUNK         = 128                       -- ground is generated in squares this wide
+	local FILL_DEPTH    = 8                         -- ground layer thickness
+	local AMP_MAX       = 8                         -- deepest bump any Chop setting can make
+	local BUDGET        = 0.004                     -- max seconds of terrain work per frame
+
+	-- Optional small grass pieces; native grass texture is the default
+	local GRASS_SIZE      = Vector3.new(0.08, 0.24, 0.08)           -- size of each grass piece
+	local GRASS_COLOR     = Color3.fromRGB(86, 140, 60)        -- same green as ;infbaseplate
+	local PLATE_COLOR     = Color3.fromRGB(99, 95, 98)         -- #635F62
+	local GRASS_PER_CHUNK = isTouch and 45 or 80               -- pieces per 128x128 square
+	local GRASS_RADIUS    = isTouch and 100 or 160             -- grass pieces only exist this close to you
+
+	-- Drop = how far the actual baseplates and generated terrain move down from their original height
+	local MAX_DROP = 1000 -- maximum custom drop in studs
+	-- Chop = how bumpy grass is. Bumps only dip DOWN from the level top, so nothing pokes above the floor.
+	local CHOPS = {
+		{ name = "Off",  amp = 0, scale = 48, cell = 16 },
+		{ name = "Low",  amp = 2, scale = 48, cell = 16 },
+		{ name = "Med",  amp = 4, scale = 32, cell = 16 },
+		{ name = "High", amp = 7, scale = 22, cell = 8  },
+	}
+	local UNLOAD_MARGIN = 768                       -- ground this far past your range gets removed
+	local RMIN          = 256
+	local RMAX          = isTouch and 2000 or 4000  -- slider limits (studs)
+	local DEFAULT_RANGE = isTouch and 800 or 1500
+
+	-- ============================================================
+	-- MATERIALS (all are real terrain materials, so FillBlock works)
+	-- ============================================================
+
+	local MATS = {
+		{ label = "Grass",          mat = Enum.Material.Grass,    color = GRASS_COLOR   },
+		{ label = "Smooth Plastic", partMat = Enum.Material.SmoothPlastic, mat = Enum.Material.Concrete, color = Color3.fromRGB(185, 183, 180) },
+		{ label = "Plastic",        partMat = Enum.Material.Plastic, mat = Enum.Material.Pavement, color = Color3.fromRGB(170, 168, 165) },
+		{ label = "Sand",           mat = Enum.Material.Sand,     color = Color3.fromRGB(198, 172, 120) },
+		{ label = "Clear",          mat = nil,                    color = Color3.fromRGB(100, 180, 220) },
+		{ label = "Diamond", partMat = Enum.Material.DiamondPlate, mat = Enum.Material.Glacier, color = Color3.fromRGB(200, 225, 240) },
+	    { label = "Wood Planks", mat = Enum.Material.WoodPlanks, color = Color3.fromRGB(172,148,108) },
+	    { label = "Brick", mat = Enum.Material.Brick, color = Color3.fromRGB(138,97,73) },
+	    { label = "Cobblestone", mat = Enum.Material.Cobblestone, color = Color3.fromRGB(134,134,118) },
+	    { label = "Rock", mat = Enum.Material.Rock, color = Color3.fromRGB(99,100,102) },
+	    { label = "Snow", mat = Enum.Material.Snow, color = Color3.fromRGB(235,253,255) },
+	    { label = "Asphalt", mat = Enum.Material.Asphalt, color = Color3.fromRGB(80,84,84) },
+	    { label = "Ice", mat = Enum.Material.Ice, color = Color3.fromRGB(204,210,223) },
+	    { label = "Mud", mat = Enum.Material.Mud, color = Color3.fromRGB(121,112,98) },
+	}
+
+	-- ============================================================
+	-- STATE
+	-- ============================================================
+
+	local unloaded = false
+	local state = {
+		material = Enum.Material.Grass,
+		label = "Grass",
+		range = DEFAULT_RANGE,
+		active = false,        -- true while ground is being generated
+		cleared = false,       -- true after switching OFF
+		decor = false,          -- optional fine grass pieces (off by default)
+		drop = 2.2,            -- default drop in studs; editable in GUI
+		chopIdx = 1,           -- CHOPS[1] = flat ground
+		floorY = 0,            -- height of the floor you stand on
+		topY = 0,              -- height of the level ground top (bumps dip below this)
+		hadPlate = false,
+		needHide = true,
+	}
+	local grassColor, displayColor = GRASS_COLOR, GRASS_COLOR
+	local baseplateColor = PLATE_COLOR
+	local manualBaseplateColor = PLATE_COLOR
+	local useOriginalPlateColors = false
+	local originalPlateMaterials = setmetatable({}, {__mode = "k"})
+	local colorTarget = "Baseplates"
+	local function target() return state.material == Enum.Material.Grass and "Grass" or colorTarget end
+	-- Grass without bumps is the command bar's endless floor; everything else is terrain
+	local function usesFloor() return state.material == Enum.Material.Grass and CHOPS[state.chopIdx].amp == 0 end
+	local syncPicker -- shows the right color in the picker after the material changed
+	local originalPlateColors = setmetatable({}, {__mode = "k"})
+	local rainbow = false
+
+	-- Your saved choices from last time
+	local startIdx = 1
+	saved = type(saved) == "table" and saved or {}
+	for i, m in ipairs(MATS) do
+		if m.label == saved.material then startIdx, state.material, state.label = i, m.mat, m.label end
+	end
+	if type(saved.range) == "number" then state.range = math.clamp(saved.range, RMIN, RMAX) end
+	if type(saved.drop) == "number" then state.drop = math.clamp(saved.drop, 0, MAX_DROP) end
+	if CHOPS[saved.chop] then state.chopIdx = saved.chop end
+	state.decor = saved.blades == true
+	do
+		local ok, color = pcall(Color3.fromHex, saved.plateColor)
+		if ok and color then baseplateColor, manualBaseplateColor = color, color end
+		ok, color = pcall(Color3.fromHex, saved.grassColor)
+		if ok and color then grassColor, displayColor = color, color end
+	end
+
+	local originalColors = {}
+	for _, m in ipairs(MATS) do
+	 if m.mat then originalColors[m.mat] = terrain:GetMaterialColor(m.mat) end
+	end
+	local plates = {}          -- set of baseplate parts: part -> true
+	local originalPlateCFrames = setmetatable({}, {__mode = "k"})
+	local built = {}           -- chunk key -> { x, y, z, mat }
+	local builtCount = 0
+	local grass = {}           -- chunk key -> { folder, x, z, amp, top, chop }
+	local queue, qi = {}, 1    -- pending work, nearest chunks first
+	local dirty, announce = false, false
+	local lastFocus = nil
+	local planTimer, statusTimer = 0, 0
+
+	-- ============================================================
+	-- GUI
+	-- ============================================================
+
+	-- Colors, made from the command bar's theme. Every one is nudged by an invisible amount,
+	-- so repaint() can tell which of them an object is using (and never touches picked colors).
+	local C = {}
+	local C_NAMES = {"bg","title","border","btn","btnSel","btnText","text","sub","track","fill","knob","accent","good","warn","bad"}
+	local function brightness(c) return c.R * 0.299 + c.G * 0.587 + c.B * 0.114 end
+	local function readTheme()
+		local base, text, accent = look.bg, look.text, look.accent
+		local light = brightness(base) > 0.5
+		C.bg, C.text, C.knob = base, text, text
+		C.title = base:Lerp(look.bg2, 0.5):Lerp(text, 0.05)
+		C.btn = base:Lerp(text, 0.1)
+		C.btnText, C.sub, C.track = base:Lerp(text, 0.8), base:Lerp(text, 0.7), base:Lerp(text, 0.2)
+		C.border = base:Lerp(accent, 0.7)
+		C.fill = accent:Lerp(text, 0.3)
+		C.btnSel = base:Lerp(accent, 0.3)
+		for _ = 1, 10 do -- themes with a faint outline color: make sure the selected button stands out
+			if math.abs(brightness(C.btnSel) - brightness(C.btn)) >= 0.14 then break end
+			C.btnSel = C.btnSel:Lerp(text, 0.06)
+		end
+		C.accent = C.btnSel
+		C.good = light and Color3.fromRGB(20,120,60) or Color3.fromRGB(60,200,120)
+		C.warn = light and Color3.fromRGB(150,90,0) or Color3.fromRGB(240,190,70)
+		C.bad = light and Color3.fromRGB(190,35,35) or Color3.fromRGB(240,100,100)
+		for i, name in ipairs(C_NAMES) do
+			local c, nudge = C[name], i * 0.00005
+			C[name] = Color3.new(c.R, c.G, c.B > 0.5 and c.B - nudge or c.B + nudge)
+		end
+	end
+	readTheme()
+
+	local function make(class, props, parent)
+		local o = Instance.new(class)
+		for k, v in pairs(props) do o[k] = v end
+		o.Parent = parent
+		return o
+	end
+	local function round(parent, r)
+		return make("UICorner", { CornerRadius = UDim.new(0, r) }, parent)
+	end
+	local function outline(parent, color)
+		return make("UIStroke", { Color = color, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, parent)
+	end
+
+	-- Sizes; the page is as wide as the settings window and scrolls
+	local W   = 460
+	local P   = 10
+	local TH  = isTouch and 42 or 36
+	local TW  = W - P * 2
+	local HIT = isTouch and 34 or 22
+	local KS  = isTouch and 24 or 16
+	local BH  = isTouch and 38 or 28
+	local GAP = isTouch and 6 or 5
+	local AH  = isTouch and 40 or 32
+	local FS  = isTouch and 12 or 11
+	local CB  = isTouch and 32 or 24
+
+	-- Top to bottom: ON/OFF and status, range, the Terrain / Color buttons, then the chosen page
+	local rangeY = 46
+	local hitY = rangeY + 16
+	local tabsY = hitY + HIT + 6
+	local tabH = tabsY + 36
+	local matLabelY = tabH + 5
+	local BY = matLabelY + 18
+	local applyY = BY + math.ceil(#MATS / 2) * (BH + GAP) + 4
+	local row2Y = applyY + AH + GAP
+	local terrainHeight = row2Y + AH + 12
+	local colorHeight = tabH + 542
+
+	local content = make("Frame", {
+		Name = "Content",
+		Size = UDim2.new(1, 0, 0, terrainHeight),
+		BackgroundColor3 = C.bg,
+		BorderSizePixel = 0,
+	}, page)
+
+	local function repaint() -- the command bar's theme changed
+		local old = table.clone(C)
+		readTheme()
+		local function swap(o, prop)
+			local c = o[prop]
+			for _, name in ipairs(C_NAMES) do
+				local was = old[name]
+				if math.abs(c.R - was.R) + math.abs(c.G - was.G) + math.abs(c.B - was.B) < 0.00001 then
+					o[prop] = C[name]
+					return
+				end
+			end
+		end
+		swap(content, "BackgroundColor3")
+		for _, o in ipairs(content:GetDescendants()) do
+			if o:IsA("GuiObject") then
+				swap(o, "BackgroundColor3")
+				if not o:IsA("Frame") then swap(o, "TextColor3") end
+			elseif o:IsA("UIStroke") then
+				swap(o, "Color")
+			end
+		end
+	end
+
+	local powerBtn = make("TextButton", {
+		Size = UDim2.fromOffset(80, 32), Position = UDim2.fromOffset(P, 8),
+		BackgroundColor3 = C.bad, Text = "OFF", TextColor3 = C.bg,
+		Font = Enum.Font.GothamBold, TextSize = 14, BorderSizePixel = 0,
+	}, content)
+	round(powerBtn, 6)
+
+	make("TextLabel", {
+		Size = UDim2.new(1, -P * 2, 0, 14),
+		Position = UDim2.new(0, P, 0, rangeY),
+		BackgroundTransparency = 1,
+		Text = "RANGE (STUDS)",
+		TextColor3 = C.sub,
+		Font = Enum.Font.Gotham,
+		TextSize = 10,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, content)
+
+	local rangeVal = make("TextLabel", {
+		Size = UDim2.new(0, 60, 0, 14),
+		Position = UDim2.new(1, -P - 60, 0, rangeY),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextColor3 = C.text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Right,
+	}, content)
+
+	-- Tall invisible hit area so a finger can grab the slider easily
+	local sliderHit = make("Frame", {
+		Size = UDim2.new(0, TW, 0, HIT),
+		Position = UDim2.new(0, P, 0, hitY),
+		BackgroundTransparency = 1,
+		Active = true,
+	}, content)
+
+	local sliderTrack = make("Frame", {
+		Size = UDim2.new(1, 0, 0, 8),
+		Position = UDim2.new(0, 0, 0.5, -4),
+		BackgroundColor3 = C.track,
+		BorderSizePixel = 0,
+	}, sliderHit)
+	round(sliderTrack, 4)
+
+	local sliderFill = make("Frame", {
+		Size = UDim2.new(0.3, 0, 1, 0),
+		BackgroundColor3 = C.fill,
+		BorderSizePixel = 0,
+	}, sliderTrack)
+	round(sliderFill, 4)
+
+	local knob = make("TextButton", {
+		Size = UDim2.new(0, KS, 0, KS),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.3, 0, 0.5, 0),
+		BackgroundColor3 = C.knob,
+		BorderSizePixel = 0,
+		Text = "",
+		ZIndex = 5,
+	}, sliderTrack)
+	round(knob, KS / 2)
+
+	local terrainPage = make("Frame", {
+	 Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+	}, content)
+	local colorPage = make("Frame", {
+	 Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false,
+	}, content)
+	local function tab(text, x)
+	 local b = make("TextButton", {
+	  Size = UDim2.new(0.5, -P - 3, 0, 30), Position = UDim2.new(x, x == 0 and P or 3, 0, tabsY),
+	  BackgroundColor3 = C.btn, TextColor3 = C.text, Text = text,
+	  Font = Enum.Font.GothamBold, TextSize = 13, BorderSizePixel = 0,
+	 }, content)
+	 round(b, 7)
+	 return b
+	end
+	local terrainTab, colorTab = tab("Baseplate", 0), tab("Color", 0.5)
+	local function showTab(color)
+	 terrainPage.Visible = not color
+	 colorPage.Visible = color
+	 content.Size = UDim2.new(1, 0, 0, color and colorHeight or terrainHeight)
+	 terrainTab.BackgroundColor3 = color and C.btn or C.btnSel
+	 colorTab.BackgroundColor3 = color and C.btnSel or C.btn
+	end
+	track(terrainTab.Activated:Connect(function() showTab(false) end))
+	track(colorTab.Activated:Connect(function() showTab(true) end))
+	showTab(false)
+
+	make("TextLabel", {
+		Size = UDim2.new(1, -P * 2, 0, 14),
+		Position = UDim2.new(0, P, 0, matLabelY),
+		BackgroundTransparency = 1,
+		Text = "MATERIAL",
+		TextColor3 = C.sub,
+		Font = Enum.Font.Gotham,
+		TextSize = 10,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, terrainPage)
+
+	local BW = (TW - 6) / 2
+	local matBtns = {}
+	for i, m in ipairs(MATS) do
+		local col = (i - 1) % 2
+		local row = math.floor((i - 1) / 2)
+		local b = make("TextButton", {
+			Size = UDim2.new(0, BW, 0, BH),
+			Position = UDim2.new(0, P + col * (BW + 6), 0, BY + row * (BH + GAP)),
+			BackgroundColor3 = C.btn,
+			BorderSizePixel = 0,
+			Text = m.label,
+			TextColor3 = C.btnText,
+			Font = Enum.Font.Gotham,
+			TextSize = FS,
+		}, terrainPage)
+		round(b, 6)
+		outline(b, C.border)
+		matBtns[i] = b
+	end
+
+	local refreshBtn = make("TextButton", {
+		Size = UDim2.new(0, BW, 0, AH),
+		Position = UDim2.new(0, P, 0, applyY),
+		BackgroundColor3 = C.accent,
+		BorderSizePixel = 0,
+		Text = "Refresh",
+		TextColor3 = C.text,
+		Font = Enum.Font.GothamBold,
+		TextSize = FS + 1,
+	}, terrainPage)
+	round(refreshBtn, 7)
+
+	local decorBtn = make("TextButton", {
+		Size = UDim2.new(0, BW, 0, AH),
+		Position = UDim2.new(0, P + BW + 6, 0, applyY),
+		BackgroundColor3 = C.btn,
+		BorderSizePixel = 0,
+		Text = "",
+		TextColor3 = C.text,
+		Font = Enum.Font.Gotham,
+		TextSize = FS,
+	}, terrainPage)
+	round(decorBtn, 7)
+	outline(decorBtn, C.border)
+
+	-- Drop label stays outside the numeric input box.
+	local dropPanel = make("Frame", {
+	    Size = UDim2.new(0, BW, 0, AH),
+	    Position = UDim2.new(0, P, 0, row2Y),
+	    BackgroundColor3 = C.btn, BorderSizePixel = 0,
+	}, terrainPage)
+	round(dropPanel, 7)
+	outline(dropPanel, C.border)
+	make("TextLabel", {
+	    Size = UDim2.new(0.46, -4, 1, 0),
+	    Position = UDim2.fromOffset(6, 0),
+	    BackgroundTransparency = 1,
+	    Text = "Drop", TextColor3 = C.text,
+	    Font = Enum.Font.Gotham, TextSize = FS,
+	    TextXAlignment = Enum.TextXAlignment.Left,
+	}, dropPanel)
+	local dropBox = make("TextBox", {
+	    Size = UDim2.new(0.54, -8, 1, -8),
+	    Position = UDim2.new(0.46, 2, 0, 4),
+	    BackgroundColor3 = C.track, BorderSizePixel = 0,
+	    Text = tostring(state.drop), TextColor3 = C.text,
+	    Font = Enum.Font.GothamBold, TextSize = FS + 1,
+	    ClearTextOnFocus = false, MultiLine = false,
+	    TextEditable = true, TextXAlignment = Enum.TextXAlignment.Left,
+	}, dropPanel)
+	round(dropBox, 5)
+
+	local chopBtn = make("TextButton", {
+		Size = UDim2.new(0, BW, 0, AH),
+		Position = UDim2.new(0, P + BW + 6, 0, row2Y),
+		BackgroundColor3 = C.btn,
+		BorderSizePixel = 0,
+		Text = "",
+		TextColor3 = C.text,
+		Font = Enum.Font.Gotham,
+		TextSize = FS,
+	}, terrainPage)
+	round(chopBtn, 7)
+	outline(chopBtn, C.border)
+
+	local statusLbl = make("TextLabel", {
+		Size = UDim2.new(0, TW - 90, 0, 32),
+		Position = UDim2.new(0, P + 90, 0, 8),
+		BackgroundTransparency = 1,
+		Text = "Starting...",
+		TextColor3 = C.good,
+		Font = Enum.Font.Gotham,
+		TextSize = isTouch and 11 or 10,
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+	}, content)
+
+	local function setStatus(text, color)
+		statusLbl.Text = text
+		statusLbl.TextColor3 = color or C.good
+	end
+
+	-- HSV picker: no external images or libraries.
+	local function restorePlateColors()
+	 for p, color in pairs(originalPlateColors) do
+	  if p.Parent then p.Color = color end
+	 end
+	 for p, material in pairs(originalPlateMaterials) do
+	  if p.Parent then p.Material = material end
+	  originalPlateMaterials[p] = nil
+	 end
+	end
+
+	local function showAndColorPlate(p, color)
+	 if not p.Parent then return end
+	 if origTrans[p] == nil then origTrans[p] = p.LocalTransparencyModifier end
+	 p.LocalTransparencyModifier = 0
+	 if originalPlateColors[p] == nil then originalPlateColors[p] = p.Color end
+	 if originalPlateMaterials[p] == nil then originalPlateMaterials[p] = p.Material end
+	 for _, m in ipairs(MATS) do
+	  if m.mat == state.material then
+	   local material = m.partMat or m.mat
+	   if p.Material ~= material then p.Material = material end
+	   break
+	  end
+	 end
+	 p.Color = useOriginalPlateColors and originalPlateColors[p] or color
+	end
+
+	local function applyPickerColor(color)
+	 if target() == "Baseplates" then
+	  baseplateColor = color
+	  if not state.active or state.material == nil then return end
+	  for p in pairs(plates) do showAndColorPlate(p, color) end
+	  -- Match the generated surface, which can otherwise cover the colored plate.
+	  terrain:SetMaterialColor(state.material, color)
+	  for _, g in pairs(grass) do
+	   for _, blade in ipairs(g.folder:GetChildren()) do blade.Color = color end
+	  end
+	 else
+	  displayColor = color
+	  if not state.active or state.material ~= Enum.Material.Grass then return end
+	  floor.color(color)
+	  if not usesFloor() then terrain:SetMaterialColor(Enum.Material.Grass, color) end
+	  for _, g in pairs(grass) do
+	   for _, blade in ipairs(g.folder:GetChildren()) do blade.Color = color end
+	  end
+	 end
+	end
+
+	local function selectedColor()
+	 return target() == "Baseplates" and baseplateColor or displayColor
+	end
+
+	local function createPicker()
+	 -- The settings page itself scrolls
+	 local colorScroll = make("Frame", {
+	  Name = "ColorTools", Position = UDim2.fromOffset(0, tabH),
+	  Size = UDim2.new(1, 0, 0, 542), BackgroundTransparency = 1, BorderSizePixel = 0,
+	 }, colorPage)
+	 local card = make("Frame", {
+	  Position = UDim2.fromOffset(P, 4), Size = UDim2.new(1, -2 * P, 0, 199),
+	  BackgroundColor3 = C.title, BorderSizePixel = 0,
+	 }, colorScroll)
+	 round(card, 12)
+	 outline(card, C.border)
+	 make("TextLabel", {
+	  Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -90, 0, 20),
+	  BackgroundTransparency = 1, Text = "COLOR PICKER", TextColor3 = C.text,
+	  Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+	 }, card)
+	 local sv = make("Frame", {
+	  Position = UDim2.fromOffset(10, 29), Size = UDim2.new(1, -52, 0, 126),
+	  BackgroundColor3 = Color3.fromHSV(0, 1, 1), BorderSizePixel = 0, Active = true, ClipsDescendants = true,
+	 }, card)
+	 round(sv, 8)
+	 outline(sv, C.border)
+	 local function gradient(parent, color, rotation)
+	  local f = make("Frame", {Size = UDim2.fromScale(1,1), BackgroundColor3 = color, BorderSizePixel = 0}, parent)
+	  round(f, 8)
+	  make("UIGradient", {Rotation = rotation, Transparency = NumberSequence.new(0,1)}, f)
+	 end
+	 gradient(sv, Color3.new(1,1,1), 0)
+	 gradient(sv, Color3.new(0,0,0), -90)
+	 local dot = make("Frame", {AnchorPoint=Vector2.new(.5,.5), Size=UDim2.fromOffset(13,13), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=4}, sv)
+	 round(dot, 8); outline(dot, Color3.new(0,0,0))
+	 local hue = make("Frame", {Position=UDim2.new(1,-33,0,29), Size=UDim2.fromOffset(23,126), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, Active=true}, card)
+	 round(hue, 9)
+	 outline(hue, C.border)
+	 local keys = {}
+	 for i=0,6 do keys[#keys+1]=ColorSequenceKeypoint.new(i/6,Color3.fromHSV(i/6,1,1)) end
+	 make("UIGradient", {Rotation=90, Color=ColorSequence.new(keys)}, hue)
+	 local marker = make("Frame", {AnchorPoint=Vector2.new(.5,.5), Size=UDim2.new(1,4,0,5), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=4}, hue)
+	 round(marker, 3); outline(marker, Color3.new(0,0,0))
+	 local fields = {}
+	 for i=1,4 do
+	  local x = i==4 and .59 or (i-1)*.19
+	  local w = i==4 and .41 or .19
+	  local f = make("TextBox", {Position=UDim2.new(x,10,0,164), Size=UDim2.new(w,-(i==4 and 20 or 14),0,27), BackgroundColor3=C.btn, TextColor3=C.text, TextSize=12, Font=Enum.Font.GothamBold, ClearTextOnFocus=false, BorderSizePixel=0}, card)
+	  round(f,6); outline(f, C.border); fields[i]=f
+	 end
+	 local rb = make("TextButton", {Position=UDim2.fromOffset(P,211), Size=UDim2.new(.5,-P-3,0,35), BackgroundColor3=C.btn, TextColor3=C.text, Text="Rainbow: OFF", Font=Enum.Font.GothamBold, TextSize=13, BorderSizePixel=0}, colorScroll)
+	 round(rb, 8)
+	 outline(rb, C.border)
+	 local targetBtn = make("TextButton", {
+	  Position=UDim2.new(.5,3,0,211), Size=UDim2.new(.5,-P-3,0,35),
+	  BackgroundColor3=C.btnSel, TextColor3=C.text, Text="Baseplates",
+	  Font=Enum.Font.GothamBold, TextSize=12, BorderSizePixel=0,
+	 }, colorScroll)
+	 round(targetBtn,8)
+	 outline(targetBtn, C.border)
+	 -- New tools, styled using the same blue palette.
+	 local function panel(y, height)
+	  local f = make("Frame", {
+	   Position = UDim2.fromOffset(P, y), Size = UDim2.new(1, -2*P, 0, height),
+	   BackgroundColor3 = C.title, BorderSizePixel = 0,
+	  }, colorScroll)
+	  round(f, 9); outline(f, C.border)
+	  return f
+	 end
+	 local function caption(parent, text, x, y, width)
+	  return make("TextLabel", {
+	   Position = UDim2.fromOffset(x,y), Size = UDim2.new(1,width,0,18),
+	   BackgroundTransparency = 1, Text = text, TextColor3 = C.text,
+	   Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+	  }, parent)
+	 end
+	 local function tool(parent, text, pos, size)
+	  local btn = make("TextButton", {
+	   Position = pos, Size = size, BackgroundColor3 = C.btn,
+	   TextColor3 = C.text, Text = text, Font = Enum.Font.GothamBold,
+	   TextSize = 11, BorderSizePixel = 0,
+	  }, parent)
+	  round(btn, 6); outline(btn, C.border)
+	  return btn
+	 end
+	 local previewPanel = panel(254, 42)
+	 local preview = make("Frame", {
+	  Position = UDim2.fromOffset(8,8), Size = UDim2.fromOffset(36,26),
+	  BackgroundColor3 = selectedColor(), BorderSizePixel = 0,
+	 }, previewPanel)
+	 round(preview,6); outline(preview,C.border)
+	 local previewText = caption(previewPanel, "", 52, 12, -60)
+
+	 local presetPanel = panel(304, 76)
+	 caption(presetPanel, "PRESET COLORS", 8, 2, -16)
+	 local presets = {
+	  Color3.fromRGB(255,255,255), Color3.fromRGB(99,95,98), Color3.fromRGB(15,15,15),
+	  Color3.fromRGB(239,68,68), Color3.fromRGB(249,115,22), Color3.fromRGB(250,204,21),
+	  Color3.fromRGB(34,197,94), Color3.fromRGB(20,184,166), Color3.fromRGB(56,189,248),
+	  Color3.fromRGB(59,130,246), Color3.fromRGB(168,85,247), Color3.fromRGB(236,72,153),
+	 }
+	 local presetBtns = {}
+	 for i,color in ipairs(presets) do
+	  local col,row = (i-1)%6,math.floor((i-1)/6)
+	  local b = tool(presetPanel,"",UDim2.new(col/6,5,0,23+row*24),UDim2.new(1/6,-10,0,20))
+	  b.BackgroundColor3 = color; presetBtns[i] = b
+	 end
+
+	 local savedPanel = panel(388, 70)
+	 caption(savedPanel, "SAVED COLORS (SESSION)", 8, 2, -16)
+	 local slotColors, slots, nextSlot = {}, {}, 1
+	 for i=1,4 do
+	  slots[i] = tool(savedPanel,tostring(i),UDim2.new((i-1)/4,5,0,23),UDim2.new(1/4,-10,0,34))
+	 end
+	 local saveBtn = tool(colorScroll,"Save to slot 1",UDim2.fromOffset(P,466),UDim2.new(1,-2*P,0,30))
+	 local resetBtn = tool(card,"Reset",UDim2.new(1,-76,0,4),UDim2.fromOffset(66,21))
+	 local randomBtn = tool(colorScroll,"Random Color",UDim2.fromOffset(P,504),UDim2.new(.5,-P-3,0,30))
+	 local speedBtn = tool(colorScroll,"Rainbow: 8s/cycle",UDim2.new(.5,3,0,504),UDim2.new(.5,-P-3,0,30))
+	 local speeds, speedIndex = {2,4,8,16,32}, 3
+	 local phase = 0
+	 local random = Random.new()
+	 local h,s,v = selectedColor():ToHSV()
+	 local function sync(color, preserveHSV)
+	  if not preserveHSV then h,s,v = color:ToHSV() end
+	  sv.BackgroundColor3 = Color3.fromHSV(h,1,1)
+	  dot.Position=UDim2.fromScale(s,1-v)
+	  marker.Position=UDim2.fromScale(.5,h)
+	  local vals={math.round(color.R*255),math.round(color.G*255),math.round(color.B*255),string.format("%02X%02X%02X",math.round(color.R*255),math.round(color.G*255),math.round(color.B*255))}
+	  for i,f in ipairs(fields) do if not f:IsFocused() then f.Text=tostring(vals[i]) end end
+	  preview.BackgroundColor3 = color
+	  targetBtn.Text = target()
+	  previewText.Text = "#" .. vals[4] .. "  |  " .. vals[1] .. ", " .. vals[2] .. ", " .. vals[3]
+	 end
+	 local function manual(color, preserveHSV)
+	  rainbow=false; rb.Text="Rainbow: OFF"; rb.BackgroundColor3=C.btn
+	  if target() == "Baseplates" then useOriginalPlateColors = false; manualBaseplateColor = color else grassColor = color end
+	  applyPickerColor(color); sync(color, preserveHSV)
+	 end
+	 for i,b in ipairs(presetBtns) do
+	  local color = presets[i]
+	  track(b.Activated:Connect(function() manual(color) end))
+	 end
+	 for i,b in ipairs(slots) do
+	  local slot = i
+	  track(b.Activated:Connect(function()
+	   if slotColors[slot] then manual(slotColors[slot]) end
+	  end))
+	 end
+	 track(saveBtn.Activated:Connect(function()
+	  local color = selectedColor()
+	  slotColors[nextSlot] = color
+	  slots[nextSlot].BackgroundColor3 = color
+	  slots[nextSlot].TextColor3 = (color.R*.299+color.G*.587+color.B*.114 > .5) and Color3.new(0,0,0) or Color3.new(1,1,1)
+	  nextSlot = nextSlot%#slots+1
+	  saveBtn.Text = "Save to slot " .. nextSlot
+	 end))
+	 track(resetBtn.Activated:Connect(function()
+	  if target() == "Grass" then
+	   rainbow = false; rb.Text = "Rainbow: OFF"; rb.BackgroundColor3 = C.btn
+	   grassColor = GRASS_COLOR
+	   applyPickerColor(grassColor)
+	   sync(grassColor)
+	   return
+	  end
+	  local best, bestArea = nil, -1
+	  for p in pairs(plates) do
+	   if p.Parent then
+	    local area = p.Size.X * p.Size.Z
+	    if area > bestArea then best, bestArea = p, area end
+	   end
+	  end
+	  local color = best and (originalPlateColors[best] or best.Color) or PLATE_COLOR
+	  rainbow = false; rb.Text = "Rainbow: OFF"; rb.BackgroundColor3 = C.btn
+	  useOriginalPlateColors = true
+	  manualBaseplateColor = color
+	  applyPickerColor(color)
+	  sync(color)
+	 end))
+	 track(randomBtn.Activated:Connect(function()
+	  manual(Color3.fromHSV(random:NextNumber(),random:NextNumber(.45,1),random:NextNumber(.55,1)))
+	 end))
+	 track(speedBtn.Activated:Connect(function()
+	  speedIndex = speedIndex%#speeds+1
+	  speedBtn.Text = "Rainbow: " .. speeds[speedIndex] .. "s/cycle"
+	 end))
+	 local drag, touch
+	 local function update(input)
+	  local box=drag
+	  if not box or box.AbsoluteSize.Y==0 or box.AbsoluteSize.X==0 then return end
+	  local p=Vector2.new(input.Position.X,input.Position.Y)-box.AbsolutePosition
+	  local y=math.clamp(p.Y/box.AbsoluteSize.Y,0,1)
+	  if box==sv then s=math.clamp(p.X/box.AbsoluteSize.X,0,1); v=1-y else h=y end
+	  manual(Color3.fromHSV(h,s,v), true)
+	 end
+	 for _,box in ipairs({sv,hue}) do
+	  -- A transparent topmost hit target receives input above the gradients.
+	  local hit = make("TextButton", {
+	   Size = UDim2.fromScale(1,1), BackgroundTransparency=1, Text="",
+	   AutoButtonColor=false, BorderSizePixel=0, ZIndex=10, Active=true,
+	  }, box)
+	  track(hit.InputBegan:Connect(function(i)
+	   if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+	    drag=box; touch=i.UserInputType==Enum.UserInputType.Touch and i or nil; page.ScrollingEnabled=false; update(i)
+	   end
+	  end))
+	 end
+	 track(UIS.InputChanged:Connect(function(i)
+	  if drag and (touch and i==touch or not touch and i.UserInputType==Enum.UserInputType.MouseMovement) then update(i) end
+	 end))
+	 track(UIS.InputEnded:Connect(function(i)
+	  if drag and (touch and i==touch or not touch and i.UserInputType==Enum.UserInputType.MouseButton1) then drag=nil; touch=nil; page.ScrollingEnabled=true end
+	 end))
+	 track(UIS.WindowFocusReleased:Connect(function()
+	  drag=nil; touch=nil; page.ScrollingEnabled=true
+	 end))
+	 for j,f in ipairs(fields) do
+	  track(f.FocusLost:Connect(function()
+	   local color
+	   if j==4 then
+	    local hex=f.Text:gsub("#", "")
+	    if #hex==6 and hex:match("^%x+$") then color=Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16)) end
+	   else
+	    local r,g,b=tonumber(fields[1].Text),tonumber(fields[2].Text),tonumber(fields[3].Text)
+	    if r and g and b then color=Color3.fromRGB(math.clamp(r,0,255),math.clamp(g,0,255),math.clamp(b,0,255)) end
+	   end
+	   if color then manual(color) else sync(selectedColor()) end
+	  end))
+	 end
+	 track(rb.Activated:Connect(function()
+	  rainbow=not rainbow; if rainbow then if target() == "Baseplates" then useOriginalPlateColors = false end; phase=select(1,selectedColor():ToHSV()) end; rb.Text=rainbow and "Rainbow: ON" or "Rainbow: OFF"
+	  rb.BackgroundColor3=rainbow and C.btnSel or C.btn
+	  if not rainbow then
+	   local color = target() == "Baseplates" and manualBaseplateColor or grassColor
+	   applyPickerColor(color); sync(color)
+	  end
+	 end))
+	 track(targetBtn.Activated:Connect(function()
+	  rainbow=false; rb.Text="Rainbow: OFF"; rb.BackgroundColor3=C.btn
+	  if state.material == Enum.Material.Grass then setStatus("Grass always uses its own color", C.sub) return end
+	  colorTarget = colorTarget == "Baseplates" and "Grass" or "Baseplates"
+	  if target() == "Grass" then
+	   restorePlateColors()
+	   if state.active and state.material ~= nil then
+	    for p in pairs(plates) do
+	     if p.Parent then
+	      if origTrans[p] == nil then origTrans[p] = p.LocalTransparencyModifier end
+	      p.LocalTransparencyModifier = 1
+	     end
+	    end
+	   end
+	  else
+	   if state.active then
+	    for mat,color in pairs(originalColors) do terrain:SetMaterialColor(mat,color) end
+	   end
+	  end
+	  local color = target() == "Baseplates" and manualBaseplateColor or grassColor
+	  applyPickerColor(color); sync(color)
+	 end))
+	 local elapsed=0
+	 track(RunService.Heartbeat:Connect(function(dt)
+	  if not rainbow or not state.active or state.material == nil or (target()=="Grass" and state.material~=Enum.Material.Grass) then return end
+	  phase=(phase+dt/speeds[speedIndex])%1
+	  elapsed=elapsed+dt
+	  if elapsed<0.1 then return end
+	  elapsed=0
+	  local color=Color3.fromHSV(phase,0.85,1)
+	  applyPickerColor(color)
+	  if colorPage.Visible then sync(color) end
+	 end))
+	 sync(selectedColor())
+	 syncPicker = function() sync(selectedColor()) end
+	end
+	createPicker()
+
+	-- ============================================================
+	-- BASEPLATES (found only to match the ground height and hide them)
+	-- ============================================================
+
+	local function nameLooksLikeFloor(name)
+		local n = string.lower(name)
+		return string.find(n, "baseplate", 1, true) ~= nil
+			or string.find(n, "floor", 1, true) ~= nil
+			or string.find(n, "ground", 1, true) ~= nil
+	end
+
+	local function isBaseplate(p)
+		if p.Name == "CommandBarFloor" then return false end -- ;infbaseplate stays as it is
+		if not p:IsA("BasePart") or p:IsA("Terrain") or p:IsDescendantOf(grassFolder) then return false end
+		if not p.Anchored or not p.CanCollide then return false end
+		local s = p.Size
+		if s.Y > 50 then return false end
+		if math.abs(p.CFrame.UpVector.Y) < 0.9 then return false end
+		return (s.X > 100 and s.Z > 100) or nameLooksLikeFloor(p.Name)
+	end
+
+	-- Always move from the saved original transform, never from the last drop.
+	local function applyPlateDrop(p)
+	    if not p.Parent or not p.Anchored then return end
+	    if originalPlateCFrames[p] == nil then
+	        originalPlateCFrames[p] = p.CFrame
+	    end
+	    local target = originalPlateCFrames[p] - Vector3.new(0, state.drop, 0)
+	    if p.CFrame ~= target then p.CFrame = target end
+	end
+
+	local function applyAllPlateDrops()
+	    for p in pairs(plates) do
+	        applyPlateDrop(p)
+	    end
+	end
+
+	local function restorePlatePositions()
+	    for p, original in pairs(originalPlateCFrames) do
+	        if p.Parent then p.CFrame = original end
+	        originalPlateCFrames[p] = nil
+	    end
+	end
+
+	-- Hide baseplate locally without changing its collision settings
+	local function hide(p)
+	 applyPlateDrop(p)
+	 -- Clear always hides the plate, regardless of the color-picker target.
+	 if state.material ~= nil and target() == "Baseplates" then
+	  showAndColorPlate(p, baseplateColor)
+	  return
+	 end
+		if origTrans[p] == nil then origTrans[p] = p.LocalTransparencyModifier end
+		p.LocalTransparencyModifier = 1
+	end
+
+	local function hideAll()
+		for p in pairs(plates) do
+			if p.Parent then
+				pcall(hide, p)
+			else
+				plates[p] = nil
+			end
+		end
+	end
+
+	-- Makes every baseplate visible again. Returns how many it restored.
+	local function restorePlates()
+	 restorePlatePositions()
+	 restorePlateColors()
+		local n = 0
+		for p in pairs(plates) do
+			if p.Parent then
+				local o = origTrans[p]
+				if o ~= nil then p.LocalTransparencyModifier = o end
+				origTrans[p] = nil
+				n = n + 1
+			else
+				plates[p] = nil
+			end
+		end
+		return n
+	end
+
+	local function scan()
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if isBaseplate(d) then
+	            plates[d] = true
+	            if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
+	        end
+		end
+	end
+
+	-- Ground height = top of the biggest baseplate (or 0 if the game has none)
+	local function computeGround()
+		local best, bestArea = nil, -1
+		for p in pairs(plates) do
+			if p.Parent then
+				local s = p.Size
+				if s.X * s.Z > bestArea then
+					bestArea = s.X * s.Z
+					best = p
+				end
+			else
+				plates[p] = nil
+			end
+		end
+		state.hadPlate = best ~= nil
+		if best then
+	        -- Use the original transform so repeated edits cannot accumulate.
+	        local original = originalPlateCFrames[best] or best.CFrame
+	        local size = best.Size
+	        local halfHeight = (math.abs(original.RightVector.Y) * size.X
+	            + math.abs(original.UpVector.Y) * size.Y
+	            + math.abs(original.LookVector.Y) * size.Z) / 2
+	        state.floorY = original.Position.Y + halfHeight - state.drop
+	        state.topY = state.floorY
+		else
+			state.floorY = -state.drop
+			state.topY = state.floorY
+		end
+	end
+
+	-- ============================================================
+	-- ENDLESS GROUND
+	-- ============================================================
+
+	local function focusPoint()
+		local ch = player.Character
+		local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+		if hrp then return hrp.Position end
+		local cam = workspace.CurrentCamera
+		if cam then return cam.CFrame.Position end
+		return Vector3.new(0, 0, 0)
+	end
+
+	local function flatDist(a, b)
+		local dx, dz = a.X - b.X, a.Z - b.Z
+		return math.sqrt(dx * dx + dz * dz)
+	end
+
+	local function keyOf(cx, cz)
+		return (cx + 20000) * 40001 + (cz + 20000)
+	end
+
+	-- Bump strength for the current material (only grass is choppy)
+	local function currentAmp()
+		if state.material == Enum.Material.Grass then
+			return CHOPS[state.chopIdx].amp
+		end
+		return 0
+	end
+
+	-- How far the grass dips below the level top at this spot (same formula the ground uses)
+	local function bumpDepth(wx, wz, amp, scale)
+		local v = math.noise(wx / scale, wz / scale, 0.37) * 1.2
+			+ math.noise(wx / (scale * 0.4), wz / (scale * 0.4), 5.11) * 0.6
+		return amp * math.clamp(v + 0.5, 0, 1)
+	end
+
+	local function clearGrass()
+		for k, g in pairs(grass) do
+			pcall(function() g.folder:Destroy() end)
+			grass[k] = nil
+		end
+	end
+
+	-- Scatters grass pieces over one chunk (same random layout every time for the same chunk)
+	local function spawnGrass(key, cx, cz)
+		local amp = currentAmp()
+		local rng = Random.new(key)
+		local folder = Instance.new("Folder")
+		folder.Name = "G" .. key
+		for _ = 1, GRASS_PER_CHUNK do
+			local x = cx + (rng:NextNumber() - 0.5) * CHUNK
+			local z = cz + (rng:NextNumber() - 0.5) * CHUNK
+			-- Place optional short blades on the generated grass surface
+			local y = state.topY - bumpDepth(x,z,amp,CHOPS[state.chopIdx].scale) + GRASS_SIZE.Y / 2
+			local p = Instance.new("Part")
+			p.Name = "Grass"
+			p.Size = GRASS_SIZE
+			p.CFrame = CFrame.new(x, y, z) * CFrame.Angles(0, rng:NextNumber() * math.pi * 2, 0)
+			p.Anchored = true
+			p.CanCollide = false   -- so you walk through it instead of tripping
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Material = Enum.Material.Grass
+			p.Color = target() == "Baseplates" and baseplateColor or displayColor
+			p.CastShadow = false
+			p.Parent = folder
+		end
+		folder.Parent = grassFolder
+		grass[key] = { folder = folder, x = cx, z = cz, amp = amp, top = state.topY, chop = state.chopIdx }
+	end
+
+	-- Works out which chunks to add (nearest first) and which far ones to remove
+	local function plan(f)
+		lastFocus = f
+		queue, qi = {}, 1
+		local R = state.range
+		local mat, amp = state.material, currentAmp()
+		local span = math.ceil(R / CHUNK) + 1
+		local fcx, fcz = math.floor(f.X / CHUNK), math.floor(f.Z / CHUNK)
+		for cx = fcx - span, fcx + span do
+			for cz = fcz - span, fcz + span do
+				local x, z = cx * CHUNK + CHUNK / 2, cz * CHUNK + CHUNK / 2
+				local dx, dz = x - f.X, z - f.Z
+				local d = math.sqrt(dx * dx + dz * dz)
+				if d <= R and not usesFloor() then
+					local k = keyOf(cx, cz)
+					local c = built[k]
+					if not c or c.mat ~= mat or c.amp ~= amp then
+						queue[#queue + 1] = { key = k, x = x, z = z, d = d }
+					end
+				end
+			end
+		end
+		table.sort(queue, function(a, b) return a.d < b.d end)
+		local ur = R + UNLOAD_MARGIN
+		for k, c in pairs(built) do
+			local dx, dz = c.x - f.X, c.z - f.Z
+			if math.sqrt(dx * dx + dz * dz) > ur then
+				queue[#queue + 1] = { key = k, unload = true }
+			end
+		end
+
+		-- grass pieces: only near you, and only on grass ground
+		local wantGrass = state.decor and mat == Enum.Material.Grass
+		if wantGrass then
+			local near = {}
+			local gspan = math.ceil(GRASS_RADIUS / CHUNK) + 1
+			for cx = fcx - gspan, fcx + gspan do
+				for cz = fcz - gspan, fcz + gspan do
+					local x, z = cx * CHUNK + CHUNK / 2, cz * CHUNK + CHUNK / 2
+					local dx, dz = x - f.X, z - f.Z
+					local d = math.sqrt(dx * dx + dz * dz)
+					if d <= GRASS_RADIUS then
+						local k = keyOf(cx, cz)
+						local g = grass[k]
+						if not g or g.amp ~= amp or g.top ~= state.topY or g.chop ~= state.chopIdx then
+							near[#near + 1] = { key = k, x = x, z = z, d = d, grass = true }
+						end
+					end
+				end
+			end
+			table.sort(near, function(a, b) return a.d < b.d end)
+			for _, it in ipairs(near) do queue[#queue + 1] = it end
+		end
+		for k, g in pairs(grass) do
+			local dx, dz = g.x - f.X, g.z - f.Z
+			if not wantGrass or math.sqrt(dx * dx + dz * dz) > GRASS_RADIUS + 64 then
+				queue[#queue + 1] = { key = k, ungrass = true }
+			end
+		end
+	end
+
+	-- Builds one chunk. Flat ground is a single block; choppy grass is a grid of columns.
+	-- Every column starts from the same level top and only dips down by its bump depth.
+	-- (FillBlock only, so it works anywhere FillBlock works.)
+	local function writeChunk(item, mat, amp, rebuild)
+		local top = state.topY
+		local yMin = top - FILL_DEPTH - AMP_MAX - 4
+		local yMax = top + 4
+		local x0, z0 = item.x - CHUNK / 2, item.z - CHUNK / 2
+
+		if amp <= 0 then
+			terrain:FillBlock(
+				CFrame.new(item.x, top - FILL_DEPTH / 2, item.z),
+				Vector3.new(CHUNK, FILL_DEPTH, CHUNK),
+				mat
+			)
+			return yMin, yMax
+		end
+
+		if rebuild then
+			-- clear everything above the lowest possible bump so older, higher ground doesn't stay behind
+			local lo = top - AMP_MAX
+			terrain:FillBlock(
+				CFrame.new(item.x, (lo + yMax) / 2, item.z),
+				Vector3.new(CHUNK, yMax - lo, CHUNK),
+				Enum.Material.Air
+			)
+		end
+
+		local cfg = CHOPS[state.chopIdx]
+		local cell, scale = cfg.cell, cfg.scale
+		local n = CHUNK / cell
+		local bottom = top - amp - FILL_DEPTH
+		for ix = 1, n do
+			local wx = x0 + (ix - 0.5) * cell
+			for iz = 1, n do
+				local wz = z0 + (iz - 0.5) * cell
+				local depth = bumpDepth(wx, wz, amp, scale)
+				local h = (top - depth) - bottom
+				terrain:FillBlock(CFrame.new(wx, bottom + h / 2, wz), Vector3.new(cell, h, cell), mat)
+			end
+		end
+		return yMin, yMax
+	end
+
+	local function snapshot(item)
+	 local top=state.topY
+	 local corner=Vector3int16.new((item.x-CHUNK/2)/4,math.floor((top-32)/4),(item.z-CHUNK/2)/4)
+	 local last=Vector3int16.new(corner.X+CHUNK/4-1,math.ceil((top+8)/4)-1,corner.Z+CHUNK/4-1)
+	 return {region=terrain:CopyRegion(Region3int16.new(corner,last)), corner=corner}
+	end
+	local function restoreChunk(c)
+	 terrain:PasteRegion(c.backup.region,c.backup.corner,true)
+	end
+	local function restoreBuilt()
+	 local success=true
+	 for k,c in pairs(built) do
+	  local ok,err=pcall(restoreChunk,c)
+	  if ok then built[k]=nil; builtCount=builtCount-1 else success=false; warn(err) end
+	 end
+	 return success
+	end
+
+	local function processItem(item)
+		if item.ungrass then
+			local g = grass[item.key]
+			if g then
+				pcall(function() g.folder:Destroy() end)
+				grass[item.key] = nil
+			end
+			return
+		end
+		if item.grass then
+			if not state.decor or state.material ~= Enum.Material.Grass then return end
+			local g = grass[item.key]
+			if g then
+				pcall(function() g.folder:Destroy() end)
+				grass[item.key] = nil
+			end
+			local okG, eG = pcall(spawnGrass, item.key, item.x, item.z)
+			if not okG then
+				state.decor = false
+				setStatus("Grass pieces off: " .. tostring(eG), C.bad)
+				warn("[TerrainGUI] " .. tostring(eG))
+			end
+			return
+		end
+		if item.unload then
+			local c = built[item.key]
+			if c then
+				local ok,err=pcall(restoreChunk,c)
+				if ok then built[item.key]=nil; builtCount=builtCount-1 else warn(err) end
+			end
+			return
+		end
+		local mat, amp = state.material, currentAmp()
+		local old = built[item.key]
+		if old and old.mat == mat and old.amp == amp then return end
+		local backup
+	 local ok,a,b=pcall(function()
+	  if old then restoreChunk(old); backup=old.backup else backup=snapshot(item) end
+	  return writeChunk(item,mat,amp,false)
+	 end)
+		if ok then
+			if not old then builtCount = builtCount + 1 end
+			built[item.key] = { x = item.x, z = item.z, yMin = a, yMax = b, mat = mat, amp = amp, backup = backup }
+			if state.needHide then
+				state.needHide = false
+				hideAll()
+			end
+		else
+			-- Restore a partially written chunk if generation fails.
+	  if backup then pcall(restoreChunk,{backup=backup}) end
+	  -- stop instead of repeating the same error every frame
+	        restorePlates()
+			state.active = false
+			powerBtn.Text = "OFF"; powerBtn.BackgroundColor3 = C.bad
+			announce = false
+			queue, qi = {}, 1
+			setStatus("Error: " .. tostring(a), C.bad)
+			warn("[TerrainGUI] " .. tostring(a))
+		end
+	end
+
+	local dropPending = false
+	local function beginBuild(label, wipe)
+	    dropPending = false
+		state.cleared = false
+		state.active = true
+		state.label = label
+		powerBtn.Text = "ON"
+		powerBtn.BackgroundColor3 = C.good
+		if not rainbow then displayColor, baseplateColor = grassColor, manualBaseplateColor end
+		syncPicker()
+		if usesFloor() then
+			queue, qi = {}, 1
+			announce = false
+			clearGrass()
+			-- the ground comes back up by the drop, so the floor has to as well
+			local higher = next(originalPlateCFrames) and state.drop or 0
+			restorePlates()
+			local ok = restoreBuilt()
+			for mat, color in pairs(originalColors) do terrain:SetMaterialColor(mat, color) end
+			floor.color(displayColor)
+			if not floor.isOn() and not floor.on(higher) then
+				state.active = false
+				powerBtn.Text = "OFF"
+				powerBtn.BackgroundColor3 = C.bad
+				setStatus("Character not ready", C.bad)
+				return
+			end
+			state.topY = floor.top()
+			dirty, planTimer = true, 1 -- for the blades
+			setStatus(ok and "Grass: infinite baseplate on" or "Could not restore the ground", ok and C.good or C.bad)
+			return
+		end
+		floor.off()
+	    -- Clear is a transparent floor mode, not the OFF button.
+	    if state.material == nil then
+	        queue, qi = {}, 1
+	        announce, dirty = false, false
+	        clearGrass()
+	        if not restoreBuilt() then
+	            restorePlates()
+	            state.active = false
+	            powerBtn.Text = "OFF"
+	            powerBtn.BackgroundColor3 = C.bad
+	            setStatus("Could not restore the ground", C.bad)
+	            return
+	        end
+	        for mat, color in pairs(originalColors) do
+	            terrain:SetMaterialColor(mat, color)
+	        end
+	        restorePlateColors()
+	        hideAll()
+	        state.needHide = false
+	        setStatus("Clear: baseplates invisible, collision unchanged", C.good)
+	        return
+	    end
+	    for mat, color in pairs(originalColors) do
+	        if mat ~= state.material then terrain:SetMaterialColor(mat, color) end
+	    end
+		for _,m in ipairs(MATS) do
+	  if m.mat==state.material and target()=="Grass" then
+	   terrain:SetMaterialColor(m.mat,m.mat==Enum.Material.Grass and displayColor or m.color)
+	  end
+	 end
+		state.needHide = true
+		announce = true
+		if wipe then
+			if not restoreBuilt() then restorePlates(); state.active=false; powerBtn.Text="OFF"; powerBtn.BackgroundColor3=C.bad; setStatus("Could not restore the ground",C.bad); return end
+			clearGrass()
+		end
+		applyAllPlateDrops()
+		if target() == "Baseplates" then applyPickerColor(baseplateColor) end
+		dirty = true
+		planTimer = 1   -- plan on the very next frame
+		setStatus(label .. ": starting...", C.warn)
+	end
+
+	local function refreshAll(label)
+		floor.off() -- Refresh puts the grass floor at your feet again
+		pcall(scan)
+		computeGround()
+		beginBuild(label, true)
+	end
+
+	-- Stop generation and restore only regions touched by this script.
+	local function clearAll()
+	 state.active=false; state.cleared=true; announce=false; queue,qi={},1
+	 powerBtn.Text="OFF"; powerBtn.BackgroundColor3=C.bad
+	 clearGrass()
+	 floor.off()
+	 local shown=restorePlates()
+	 local restored=restoreBuilt()
+	 for mat,color in pairs(originalColors) do terrain:SetMaterialColor(mat,color) end
+	 return shown,restored
+	end
+	track(RunService.Heartbeat:Connect(function(dt)
+		if not state.active or state.material == nil or dropPending then return end
+
+		planTimer = planTimer + dt
+		if planTimer >= 0.25 then
+			planTimer = 0
+			local f = focusPoint()
+			if dirty or not lastFocus or flatDist(f, lastFocus) > 32 then
+				dirty = false
+				plan(f)
+			end
+		end
+
+		if qi > #queue then
+			if announce then
+				announce = false
+				setStatus(state.label .. ": ready - ground grows as you move (" .. builtCount .. " chunks)", C.good)
+			end
+			return
+		end
+
+		local t0 = os.clock()
+		while qi <= #queue and os.clock() - t0 < BUDGET do
+			local item = queue[qi]
+			qi = qi + 1
+			processItem(item)
+			if not state.active then return end
+		end
+
+		if announce and qi <= #queue then
+			statusTimer = statusTimer + dt
+			if statusTimer > 0.2 then
+				statusTimer = 0
+				setStatus(state.label .. ": building (" .. (#queue - qi + 1) .. " left)", C.warn)
+			end
+		end
+	end))
+
+	-- ============================================================
+	-- BUTTONS
+	-- ============================================================
+
+	local selectedIdx = startIdx
+	local function highlight(i)
+		matBtns[selectedIdx].BackgroundColor3 = C.btn
+		matBtns[selectedIdx].TextColor3 = C.btnText
+		selectedIdx = i
+		matBtns[i].BackgroundColor3 = C.btnSel
+		matBtns[i].TextColor3 = C.text
+	end
+
+	track(powerBtn.Activated:Connect(function()
+	 if state.active then
+	  local _,ok=clearAll()
+	  setStatus(ok and "OFF - original ground restored" or "OFF - restoration incomplete",ok and C.sub or C.bad)
+	 else
+	  for i,m in ipairs(MATS) do if m.mat==state.material then highlight(i); break end end
+	  refreshAll(state.label)
+	 end
+	end))
+
+	local function pick(i)
+		highlight(i)
+		local m = MATS[i]
+	    local wasClear, wasFloor = state.material == nil, usesFloor()
+	    state.material = m.mat
+	    state.label = m.label
+	    if state.active then
+	        if wasFloor and not usesFloor() then refreshAll(m.label) else beginBuild(m.label, wasClear) end
+	    else
+	        syncPicker()
+	        setStatus(m.label .. " selected - press ON", C.sub)
+	    end
+	end
+
+	for i = 1, #MATS do
+		track(matBtns[i].Activated:Connect(function() pick(i) end))
+	end
+
+	track(refreshBtn.Activated:Connect(function()
+		if not state.active then
+			pcall(scan)
+			computeGround()
+			setStatus("Rescanned - press ON to build", C.warn)
+		else
+			refreshAll(MATS[selectedIdx].label)
+		end
+	end))
+
+	local function refreshDecorText()
+		decorBtn.Text = "Blades: " .. (state.decor and "On" or "Off")
+	end
+	refreshDecorText()
+	track(decorBtn.Activated:Connect(function()
+		state.decor = not state.decor
+		refreshDecorText()
+		if state.active then
+			dirty = true
+			planTimer = 1   -- add or remove the grass pieces right away
+		end
+	end))
+
+	-- Drop: move the floor immediately; rebuild terrain after typing settles.
+	local filteringDrop = false
+	local dropRevision = 0
+	local function updateDrop(value)
+	    value = math.clamp(value, 0, MAX_DROP)
+	    if value == state.drop then return end
+	    state.drop = value
+	    if usesFloor() then return end -- the grass floor has no drop; used when you switch material
+	    computeGround()
+	    dropRevision += 1
+	    local revision = dropRevision
+	    if not state.active then return end
+	    applyAllPlateDrops()
+	    dropPending = true
+	    -- Stop old-height generation while the input is being edited.
+	    queue, qi = {}, 1
+	    dirty, announce = false, false
+	    task.delay(0.2, function()
+	        if unloaded or not state.active or revision ~= dropRevision then return end
+	        computeGround()
+	        beginBuild(state.label, true)
+	    end)
+	end
+	-- Never rewrite the text while typing: preserve trailing dots and cursor.
+	local function parseDrop(text)
+	    text = text:gsub(",", ".")
+	    if not text:match("^%d*%.?%d*$") then return nil end
+	    return tonumber(text)
+	end
+	local lastValidDropText = tostring(state.drop)
+	track(dropBox:GetPropertyChangedSignal("Text"):Connect(function()
+	    if filteringDrop then return end
+	    local value = parseDrop(dropBox.Text)
+	    if value then
+	        lastValidDropText = dropBox.Text:gsub(",", ".")
+	        updateDrop(value)
+	    end
+	end))
+	track(dropBox.FocusLost:Connect(function()
+	    local value = parseDrop(dropBox.Text)
+	    local text = dropBox.Text:gsub(",", ".")
+	    if not value then
+	        text = lastValidDropText
+	        value = parseDrop(text) or state.drop
+	    end
+	    if value > MAX_DROP then text = tostring(MAX_DROP) end
+	    filteringDrop = true
+	    dropBox.Text = text
+	    filteringDrop = false
+	    lastValidDropText = text
+	    updateDrop(value)
+	end))
+
+	-- Chop: how bumpy the grass is
+	local function refreshChopText()
+		chopBtn.Text = "Chop: " .. CHOPS[state.chopIdx].name
+	end
+	refreshChopText()
+	track(chopBtn.Activated:Connect(function()
+		local wasFloor = usesFloor()
+		state.chopIdx = state.chopIdx % #CHOPS + 1
+		refreshChopText()
+		if state.active and wasFloor ~= usesFloor() then -- between the flat floor and bumpy terrain
+			if wasFloor then refreshAll(state.label) else beginBuild(state.label, true) end
+			return
+		end
+		if state.active and state.material ~= nil then
+			announce = true
+			dirty = true
+			planTimer = 1
+			setStatus(state.label .. ": reshaping...", C.warn)
+		end
+	end))
+
+	-- ============================================================
+	-- SLIDER + WINDOW DRAG + COLLAPSE (mouse and touch)
+	-- ============================================================
+
+	local function setSlider(n)
+		n = math.clamp(n, 0, 1)
+		sliderFill.Size = UDim2.new(n, 0, 1, 0)
+		knob.Position = UDim2.new(n, 0, 0.5, 0)
+		local r = RMIN + n * (RMAX - RMIN)
+		state.range = math.clamp(math.floor(r / 64 + 0.5) * 64, RMIN, RMAX)
+		rangeVal.Text = tostring(state.range)
+		dirty = true
+	end
+	setSlider((state.range - RMIN) / (RMAX - RMIN))
+
+	local function isPress(i)
+		return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+	end
+	local function isMove(i)
+		return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
+	end
+
+	local sliding = false
+	local function slideTo(x)
+		local ap, as = sliderTrack.AbsolutePosition, sliderTrack.AbsoluteSize
+		if as.X > 0 then
+			setSlider((x - ap.X) / as.X)
+		end
+	end
+	local function startSlide(i)
+		if isPress(i) then
+			sliding = true
+			page.ScrollingEnabled = false
+			slideTo(i.Position.X)
+		end
+	end
+	track(sliderHit.InputBegan:Connect(startSlide))
+	track(knob.InputBegan:Connect(startSlide))
+	track(UIS.InputChanged:Connect(function(i)
+		if sliding and isMove(i) then slideTo(i.Position.X) end
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if sliding and isPress(i) then
+			sliding = false
+			page.ScrollingEnabled = true
+		end
+	end))
+
+	env.TerrainGUIUnload = function()
+	 unloaded=true
+	 local _,restored=clearAll()
+	 if not restored then warn("[TerrainGUI] Some terrain could not be restored") end
+	 for _,c in ipairs(env.TerrainGUIConns or {}) do c:Disconnect() end
+	 env.TerrainGUIConns=nil; env.TerrainOrigTrans=nil; env.TerrainGUIUnload=nil
+	 grassFolder:Destroy(); content:Destroy()
+	 onUnload()
+	end
+
+	-- ============================================================
+	-- NEW BASEPLATES (streaming / respawned maps)
+	-- ============================================================
+
+	track(workspace.DescendantAdded:Connect(function(d)
+		if not d:IsA("BasePart") then return end
+		local s = d.Size
+		if not (s.X > 100 or s.Z > 100 or nameLooksLikeFloor(d.Name)) then return end
+		task.delay(0.3, function()
+			if unloaded or plates[d] or not d.Parent then return end
+			if not isBaseplate(d) then return end
+			plates[d] = true
+	        if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
+			if state.cleared or not state.active or usesFloor() then return end
+			if not state.hadPlate then
+				-- the game's real baseplate just loaded, so rebuild at its height
+				computeGround()
+				beginBuild(state.label, true)
+	        else
+	            applyPlateDrop(d)
+	            if state.material == nil or target() == "Baseplates" or not state.needHide then
+	                pcall(hide, d)
+	            end
+	        end
+		end)
+	end))
+
+	-- Starts OFF: nothing in the game changes until you press ON
+	highlight(selectedIdx)
+	syncPicker()
+	setStatus("OFF - pick a material and press ON", C.sub)
+	local function grassOn() -- ;infbaseplate is on: show that here
+		state.chopIdx = 1
+		refreshChopText()
+		highlight(1)
+		state.material, state.label = MATS[1].mat, MATS[1].label
+		beginBuild(state.label, true)
+	end
+	if floor.isOn() then grassOn() end
+
+	return {
+		unload = env.TerrainGUIUnload,
+		repaint = repaint,
+		grassOn = grassOn,
+		off = function()
+			if not state.active then return false end
+			local _, ok = clearAll()
+			setStatus(ok and "OFF - original ground restored" or "OFF - restoration incomplete", ok and C.sub or C.bad)
+			return true
+		end,
+		get = function() -- for auto-save
+			return {material = MATS[selectedIdx].label, range = state.range, drop = state.drop, chop = state.chopIdx,
+				blades = state.decor, plateColor = manualBaseplateColor:ToHex(), grassColor = grassColor:ToHex()}
+		end,
+	}
+end
+
+openTerrain = function()
+	if terrainTool or terrainLoading then return end
+	terrainLoading = true
+	local ok, result = pcall(loadTerrain, terrainPage, terrainSaved, floorControl, function()
+		if terrainTool then terrainSaved = terrainTool.get() end
+		terrainTool = nil
+	end)
+	terrainLoading = false
+	if ok then
+		terrainTool = result
+	else
+		warn("[CommandBar] Baseplate tab: "..tostring(result))
+		notify("Baseplate tab failed to load - see F9")
+	end
+end
+options["Terrain"] = { -- old name kept so earlier saves still load
+	-- auto-saved with the options; ON/OFF is not saved
+	get = function() return terrainTool and terrainTool.get() or terrainSaved end,
+	set = function(value)
+		if type(value) ~= "table" then return end
+		terrainSaved = value
+		if value.grassColor == "635f62" then value.grassColor = nil end -- the old gray default
+		local ok, color = pcall(Color3.fromHex, value.grassColor)
+		if ok and color then floorControl.color(color) end
+	end,
+}
 
 ---------------- Changing and undoing values ----------------
 -- change() remembers what a value was before the first change, undo() puts that back.
@@ -668,17 +2364,9 @@ do
 			return list[math.random(1, #list)]
 		end
 
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Name:lower() == lower or p.DisplayName:lower() == lower then return p end
-		end
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Name:lower():sub(1, #lower) == lower
-			or p.DisplayName:lower():sub(1, #lower) == lower then return p end
-		end
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p.Name:lower():find(lower, 1, true)
-			or p.DisplayName:lower():find(lower, 1, true) then return p end
-		end
+		if lower == player.Name:lower() then return player end
+		local match = matchPlayers(lower)[1] -- same order as the list under the command bar
+		if match then return match end
 		return nil
 	end
 
@@ -1020,6 +2708,8 @@ do
 		if sitState.active and sitState.target then
 			if sitState.teleport then
 				teleportToTarget(sitState.target, 6)
+				local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+				if hum and sitState.active then hum.AutoRotate, hum.Sit = false, true end -- the teleport stands you up
 			end
 			HeadSit.setStatus("Re-applied to " .. sitState.target.Name,
 				Color3.fromRGB(0, 255, 180))
@@ -1167,6 +2857,14 @@ add("fly", "fly <speed> - start flying", function(a) flySpeed = num(a,flySpeed);
 add("unfly", "unfly - stop flying", function() setFly(false) end)
 add("noclip", "noclip - walk through walls", function() setNoclip(true) end)
 add("clip", "clip - collide again", function() setNoclip(false) end)
+add("antifling", "antifling - can't be flung", function()
+	options["Anti-fling"].set("On")
+	notify("Anti-fling on")
+end)
+add("unantifling", "unantifling - turn it off", function()
+	options["Anti-fling"].set("Off")
+	notify("Anti-fling off")
+end)
 add("sit", "sit - sit down", function() hum().Sit = true end)
 add("leap", "leap - jump once", function() hum():ChangeState(Enum.HumanoidStateType.Jumping) end)
 add("freeze", "freeze - lock in place", function() root().Anchored = true end)
@@ -1282,6 +2980,28 @@ add("unghost", "unghost - solid again", function() visibility(0) end)
 
 add("fog", "fog <distance> - add fog", function(a) change(Lighting, "FogEnd", num(a,200)) end)
 add("nofog", "nofog - clear fog", function() change(Lighting, "FogEnd", 100000) end)
+-- One ground at a time: these and the Baseplate tab's ON/OFF always agree
+local function infBaseplate()
+	if terrainTool then
+		clearFloor()
+		terrainTool.grassOn() -- lays the floor too
+	else
+		grassFloor()
+	end
+	notify("Infinite baseplate on")
+end
+local function groundOff()
+	local on = floorControl.isOn()
+	clearFloor()
+	if terrainTool and terrainTool.off() then on = true end
+	notify(on and "Baseplate off" or "Baseplate is not on")
+end
+add("infbaseplate", "infbaseplate - endless grass baseplate", infBaseplate)
+add("simplegrass", "simplegrass - same as infbaseplate", infBaseplate)
+add("baseplate", "baseplate - open the Baseplate tab", function() showTab("terrain") end)
+for _, name in ipairs({"uninfbaseplate","unsimplegrass","unbaseplate"}) do
+	add(name, name.." - original ground back", groundOff)
+end
 add("dark", "dark - dim lighting", function() change(Lighting, "Brightness", 0) end)
 add("firstperson", "firstperson - lock first person", function() change(player, "CameraMode", Enum.CameraMode.LockFirstPerson) end)
 add("thirdperson", "thirdperson - normal camera", function() change(player, "CameraMode", Enum.CameraMode.Classic) end)
@@ -1394,7 +3114,7 @@ local tabResets = {
 		cameraBack()
 		if uiHidden then commands.showui() end
 	end,
-	["World"] = function() undo(Lighting, "ClockTime", "Brightness", "GlobalShadows", "FogEnd") end,
+	["World"] = function() clearFloor(); if terrainTool then terrainTool.off() end; undo(Lighting, "ClockTime", "Brightness", "GlobalShadows", "FogEnd") end,
 	["Effects"] = function()
 		clearFx("Effects")
 		if char() then visibility(0) end
@@ -1420,11 +3140,11 @@ add("resetall", "resetall - undo every tab on the left", resetAll)
 ---------------- Sections ----------------
 for title, names in pairs({
 	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin",
-	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly noclip clip sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
+	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly noclip clip antifling unantifling sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
 	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
 	["Camera and screen"] = "fov zoom firstperson thirdperson hideui showui",
-	["World"] = "time day night bright dark fog nofog",
+	["World"] = "infbaseplate uninfbaseplate simplegrass unsimplegrass baseplate unbaseplate time day night bright dark fog nofog",
 	["Effects"] = "fire smoke sparkles pointlight unfx ghost unghost restore",
 }) do
 	for name in names:gmatch("%S+") do
@@ -1462,8 +3182,9 @@ side.Visible = false
 pick(section)
 
 ---------------- Suggestions ----------------
--- A list under the bar with the commands that match what you are typing
+-- A list under the bar with the commands, then the players, that match what you are typing
 local suggestKey -- handles Tab and the arrow keys while typing
+local finishText -- on Enter: swaps what you typed for the highlighted command or player
 do
 	local MAX, HEIGHT, GAP = 6, 24, 6
 	local names = {}
@@ -1471,18 +3192,39 @@ do
 	table.sort(names)
 	local list = make("Frame", {Visible=false}, bar) -- inside the bar, so it moves and hides with it
 	local listStroke = list:FindFirstChildOfClass("UIStroke")
-	local buttons, matches, selected, typingArgs = {}, {}, 1, false
+	local buttons, matches, selected = {}, {}, 1 -- each match: text = what is shown, fill = what picking it types
+	local shownFor
 
 	local function paint()
 		list.BackgroundColor3, listStroke.Color = look.bg, look.accent
 		for i, b in ipairs(buttons) do
-			local name, on = matches[i], i == selected
-			b.Visible = name ~= nil
-			if name then
-				b.Text = "  ;"..labels[name].usage
+			local match, on = matches[i], i == selected
+			b.Visible = match ~= nil
+			if match then
+				b.Text = "  "..match.text
 				b.BackgroundColor3, b.TextColor3 = on and look.text or look.bg, on and look.bg or look.text
 			end
 		end
+	end
+	local function addPlayers(word, typed)
+		local quick = {}
+		if labels[word].usage:find("nearest", 1, true) then
+			for _, name in ipairs({"nearest","random"}) do
+				if name:sub(1, #typed) == typed then table.insert(quick, {text=name, fill=word.." "..name}) end
+			end
+		end
+		local quickFirst = typed == "" or typed == "nearest" or typed == "random"
+		if quickFirst then matches = quick end
+		for _, p in ipairs(matchPlayers(typed)) do
+			if #matches >= MAX then break end
+			table.insert(matches, {text=p.DisplayName.." (@"..p.Name..")", fill=word.." "..p.Name})
+		end
+		if not quickFirst then
+			for _, match in ipairs(quick) do
+				if #matches < MAX then table.insert(matches, match) end
+			end
+		end
+		if #matches == 0 then matches[1] = {text="No player found"} end
 	end
 	local function refresh()
 		local text = input.Text
@@ -1491,14 +3233,20 @@ do
 			return
 		end
 		local word, rest = text:lower():match("^%s*[;/]?(%S*)(.*)$")
-		matches, selected, typingArgs = {}, 1, rest ~= ""
-		if typingArgs then -- past the name: keep showing how that command is used
-			if commands[word] then matches[1] = word end
+		matches, selected, shownFor = {}, 1, text
+		if rest ~= "" then
+			if commands[word] and labels[word].usage:find("<player", 1, true) then
+				addPlayers(word, rest:match("^%s*(.-)%s*$"))
+			elseif commands[word] then -- past the name: keep showing how that command is used
+				matches[1] = {text=";"..labels[word].usage}
+			end
 		elseif word ~= "" then
 			for pass = 1, 2 do -- names that start with it first, then names that contain it
 				for _, name in ipairs(names) do
 					local at = name:find(word, 1, true)
-					if at and (at == 1) == (pass == 1) and #matches < MAX then table.insert(matches, name) end
+					if at and (at == 1) == (pass == 1) and #matches < MAX then
+						table.insert(matches, {text=";"..labels[name].usage, fill=name.." "})
+					end
 				end
 			end
 		end
@@ -1510,9 +3258,9 @@ do
 		paint()
 	end
 	local function accept(i)
-		local name = matches[i]
-		if not name then return end
-		if not typingArgs then input.Text = name.." " end
+		local match = matches[i]
+		if not match then return end
+		if match.fill then input.Text = match.fill end
 		if not input:IsFocused() then input:CaptureFocus() end
 		input.CursorPosition = #input.Text + 1
 	end
@@ -1530,6 +3278,11 @@ do
 			paint()
 		end
 	end
+	finishText = function(text)
+		if text ~= shownFor then refresh() end
+		local match = matches[selected]
+		return match and match.fill and match.fill:gsub("%s+$", "") or text
+	end
 	input:GetPropertyChangedSignal("Text"):Connect(refresh)
 end
 
@@ -1541,12 +3294,25 @@ local function run(text)
 	local name = table.remove(args, 1):lower():gsub("^[;/]", "")
 	if not commands[name] then return notify("Unknown command: "..name) end
 	if not (hum() and root()) then return notify("Character not ready") end
-	commands[name](table.unpack(args))
+	local ok, problem = pcall(commands[name], table.unpack(args))
+	if not ok then
+		warn("[CommandBar] ;"..name..": "..tostring(problem))
+		notify(";"..name.." failed - see F9")
+	end
 end
 
 input.FocusLost:Connect(function(enter)
 	if not enter then return end -- stay open so the gear can be clicked
-	local text = input.Text
+	local text = finishText(input.Text)
+	local alone = text:match("^%s*[;/]?(%S+)$")
+	if alone and labels[alone:lower()] and labels[alone:lower()].usage:find("<player>", 1, true) then
+		input.Text = alone:lower().." " -- it needs a player: stay open and list them
+		task.defer(function()
+			input:CaptureFocus()
+			input.CursorPosition = #input.Text + 1
+		end)
+		return
+	end
 	input.Text, bar.Visible = "", settings.Visible -- with settings open, auto-hide closes it instead
 	run(text)
 end)
@@ -1614,6 +3380,8 @@ track(RunService.Stepped:Connect(function(_, dt)
 			r.CFrame += h.MoveDirection * cfSpeed * dt
 		end
 	end
+	moveFloor()
+	if antiFling then antiFlingStep(flying or sitState.active) end
 	if noclip and char() then
 		for _, part in ipairs(char():GetDescendants()) do
 			if part:IsA("BasePart") and part.CanCollide then
@@ -1651,6 +3419,9 @@ gui.Destroying:Connect(function()
 	unsit()
 	if flying then setFly(false) end
 	setNoclip(false)
+	setAntiFling(false)
+	clearFloor()
+	if terrainTool then terrainTool.unload() end -- puts the ground back
 	unspin()
 	clearFx()
 	following, cfSpeed, clickTp, ftp = nil, 0, false, false
@@ -1658,6 +3429,6 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar loaded - press "..keys.Open.Name)
+	notify("Command bar v18 loaded - press "..keys.Open.Name)
 	autoSaveLoop()
 end)
