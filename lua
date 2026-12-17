@@ -18,8 +18,8 @@ local BLACK, WHITE, GRAY = Color3.new(0,0,0), Color3.new(1,1,1), Color3.fromRGB(
 
 local K = Enum.KeyCode
 local NONE = K.Unknown
-local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z}
-local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit"}
+local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE}
+local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly"}
 local keys = table.clone(defaults)
 local notifications, fg, bg, currentTab = true, WHITE, BLACK, "keys"
 local rebinding
@@ -163,12 +163,13 @@ for i, action in ipairs(actions) do
 	local b = row(keyPage, i, "")
 	keyButtons[action] = b
 	b.Activated:Connect(function()
-		local cancel = rebinding == action -- clicking the same keybind again cancels
+		local cancel = rebinding == action -- clicking the same keybind again cancels and removes its key
 		rebinding = nil
+		if cancel and action ~= "Open" then keys[action] = NONE end -- Open always keeps a key, or you couldn't open the bar
 		refreshKeys()
 		if not cancel then
 			rebinding = action
-			b.Text = "Press a key... (click again to cancel)"
+			b.Text = "Press a key... (click again to "..(action == "Open" and "cancel)" or "remove)")
 		end
 	end)
 end
@@ -546,17 +547,107 @@ local function tpTo(p)
 	end
 end
 
-local function setFly(on)
-	flying = on
-	if hum() then hum().PlatformStand = on end
-end
-
+local flyNoclip = false -- noclip was turned on by ;sfly, so it goes off with it
 local function setNoclip(on)
-	noclip = on
+	noclip, flyNoclip = on, false
 	if not on then
 		for part in pairs(clipped) do part.CanCollide = true end
 		clipped = {}
 	end
+end
+
+-- ;fly keeps you upright; ;sfly ("superman") lies flat, passes through walls and boosts while you hold left click
+local fly = {style = "normal"} -- plus the parts of the current flight
+local function endFlight() -- removes everything a flight added
+	for _, name in ipairs({"gyro","push","animation"}) do
+		if fly[name] then fly[name]:Destroy() end
+		fly[name] = nil
+	end
+	if fly.track then fly.track:Stop(0.1); fly.track = nil end
+	if fly.animate and fly.animate.Parent then fly.animate.Disabled = fly.animateWas end
+	fly.animate, fly.pose = nil, nil
+	if flyNoclip then setNoclip(false) end
+end
+local function setFly(on, style)
+	local was, h, r = flying, hum(), root()
+	endFlight()
+	flying = on and h ~= nil and r ~= nil and h.Health > 0
+	if flying then
+		fly.style = style or fly.style
+		if h.SeatPart then h.Sit = false end -- don't take the seat along
+		h.PlatformStand, h.AutoRotate = true, false
+		fly.speed, fly.facing = Vector3.zero, r.CFrame
+		fly.gyro = make("BodyGyro", {Name="CommandBarGyro", P=90000, MaxTorque=Vector3.new(9e9,9e9,9e9), CFrame=r.CFrame}, r)
+		fly.push = make("BodyVelocity", {Name="CommandBarFly", MaxForce=Vector3.new(9e9,9e9,9e9), Velocity=Vector3.zero}, r)
+		if fly.style == "superman" then
+			local animate = char():FindFirstChild("Animate")
+			if animate then
+				fly.animate, fly.animateWas = animate, animate.Disabled
+				animate.Disabled = true
+			end
+			for _, track in ipairs(h:GetPlayingAnimationTracks()) do track:Stop() end
+			if not noclip then setNoclip(true); flyNoclip = true end
+		end
+	elseif h then
+		h.PlatformStand = false
+		if was then
+			h.AutoRotate = true
+			if h.Health > 0 then h:ChangeState(Enum.HumanoidStateType.GettingUp) end
+			if r then r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero end
+		end
+	end
+end
+local function supermanPose(forward)
+	if fly.pose == forward then return end
+	fly.pose = forward
+	if fly.track then fly.track:Stop(0.1); fly.track = nil end
+	if fly.animation then fly.animation:Destroy() end
+	fly.animation = Instance.new("Animation")
+	fly.animation.AnimationId = forward and "rbxassetid://10714177846" or "rbxassetid://10714347256"
+	local ok, track = pcall(function() return hum():LoadAnimation(fly.animation) end)
+	if ok and track then -- one frozen frame of the animation is the pose
+		fly.track = track
+		track:Play(0.1, 1, 0)
+		track.TimePosition = forward and 4.65 or 4
+	end
+end
+local function flyStep(dt)
+	local h, r = hum(), root()
+	if not (h and r and fly.push and fly.push.Parent == r) or h.Health <= 0 then return setFly(false) end
+	h.PlatformStand = true
+	local superman, cf = fly.style == "superman", camera.CFrame
+	local forward, side, up = 0, 0, 0
+	if not UIS:GetFocusedTextBox() then
+		local function down(k) return UIS:IsKeyDown(K[k]) and 1 or 0 end
+		forward, side = down("W") - down("S"), down("D") - down("A")
+		up = down("Space") - down("LeftControl")
+		if forward == 0 and side == 0 and h.MoveDirection.Magnitude > 0.1 then -- phone joystick or controller
+			local flat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+			if flat.Magnitude > 0.01 then forward = h.MoveDirection:Dot(flat.Unit) end
+			side = h.MoveDirection:Dot(cf.RightVector)
+		end
+	end
+	local dir = cf.LookVector * forward + cf.RightVector * side + Vector3.yAxis * up
+	if superman then dir += Vector3.yAxis * (0.2 * forward) end
+	local want = Vector3.zero
+	if dir.Magnitude > 0.05 then
+		local boost = superman and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) and 1.5 or 1
+		want = dir.Unit * math.min(dir.Magnitude, 1) * flySpeed * boost
+	elseif superman then
+		want = Vector3.yAxis * (math.sin(os.clock()) * 0.5) -- hovers gently
+	end
+	local smooth = 1 - (superman and 0.9 or 0.75) ^ (dt * 60)
+	fly.speed = fly.speed:Lerp(want, smooth)
+	fly.push.Velocity = fly.speed
+	if superman then
+		local pitch = forward > 0.1 and -90 or -45 * math.min(forward, 0)
+		fly.facing = fly.facing:Lerp(cf * CFrame.Angles(math.rad(pitch), 0, 0), smooth)
+		supermanPose(forward > 0.1)
+	else
+		local flat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+		if flat.Magnitude > 0.01 then fly.facing = CFrame.lookAt(Vector3.zero, flat) end
+	end
+	fly.gyro.CFrame = fly.facing
 end
 
 local function unspin()
@@ -2853,8 +2944,15 @@ local function setJump(v) change(hum(), "UseJumpPower", true); change(hum(), "Ju
 add("jump", "jump <n> - jump power", function(a) setJump(num(a,50)) end)
 add("hipheight", "hipheight <n> - float height", function(a) change(hum(), "HipHeight", num(a,2)) end)
 add("gravity", "gravity <n> - default 196.2", function(a) change(workspace, "Gravity", num(a,196.2)) end)
-add("fly", "fly <speed> - start flying", function(a) flySpeed = num(a,flySpeed); setFly(true) end)
+local function startFly(style, label, speed)
+	flySpeed = math.max(num(speed, flySpeed), 0)
+	setFly(true, style)
+	notify(label.." on - speed "..flySpeed)
+end
+add("fly", "fly <speed> - start flying", function(a) startFly("normal", "Fly", a) end)
+add("sfly", "sfly <speed> - superman fly", function(a) startFly("superman", "Superman fly", a) end)
 add("unfly", "unfly - stop flying", function() setFly(false) end)
+add("unsfly", "unsfly - stop flying", function() setFly(false) end)
 add("noclip", "noclip - walk through walls", function() setNoclip(true) end)
 add("clip", "clip - collide again", function() setNoclip(false) end)
 add("antifling", "antifling - can't be flung", function()
@@ -3140,7 +3238,7 @@ add("resetall", "resetall - undo every tab on the left", resetAll)
 ---------------- Sections ----------------
 for title, names in pairs({
 	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin",
-	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly noclip clip antifling unantifling sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
+	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
 	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
 	["Camera and screen"] = "fov zoom firstperson thirdperson hideui showui",
@@ -3358,7 +3456,9 @@ track(UIS.InputBegan:Connect(function(i, processed)
 	elseif sitState.active and i.KeyCode == keys.Unsit then
 		unsit("Stopped sitting")
 	elseif i.KeyCode == keys.Fly then
-		setFly(not flying)
+		setFly(not flying, "normal")
+	elseif i.KeyCode == keys.SFly then
+		setFly(not (flying and fly.style == "superman"), "superman")
 	elseif i.KeyCode == keys.Noclip then
 		setNoclip(not noclip)
 		notify(noclip and "Noclip on" or "Noclip off")
@@ -3390,17 +3490,7 @@ track(RunService.Stepped:Connect(function(_, dt)
 			end
 		end
 	end
-	if flying and root() then
-		local dir = Vector3.zero
-		if not UIS:GetFocusedTextBox() then
-			local cf = camera.CFrame
-			local function down(k) return UIS:IsKeyDown(Enum.KeyCode[k]) and 1 or 0 end
-			dir = cf.LookVector * (down("W") - down("S")) + cf.RightVector * (down("D") - down("A"))
-				+ Vector3.yAxis * (down("Space") - down("LeftControl"))
-		end
-		root().AssemblyLinearVelocity = dir.Magnitude > 0 and dir.Unit * flySpeed or Vector3.zero
-		root().AssemblyAngularVelocity = Vector3.zero
-	end
+	if flying then flyStep(dt) end
 	if following and hum() then
 		local c = following.Character
 		local t = c and c:FindFirstChild("HumanoidRootPart")
@@ -3409,6 +3499,7 @@ track(RunService.Stepped:Connect(function(_, dt)
 end))
 
 track(player.CharacterAdded:Connect(function()
+	endFlight()
 	flying, spinner, following, clipped = false, nil, nil, {}
 end))
 
@@ -3429,6 +3520,6 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v18 loaded - press "..keys.Open.Name)
+	notify("Command bar v20 loaded - press "..keys.Open.Name)
 	autoSaveLoop()
 end)
