@@ -18,8 +18,8 @@ local BLACK, WHITE, GRAY = Color3.new(0,0,0), Color3.new(1,1,1), Color3.fromRGB(
 
 local K = Enum.KeyCode
 local NONE = K.Unknown
-local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE}
-local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly"}
+local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, CtrlLock=K.LeftControl}
+local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","CtrlLock"}
 local keys = table.clone(defaults)
 local notifications, fg, bg, currentTab = true, WHITE, BLACK, "keys"
 local rebinding
@@ -29,8 +29,13 @@ local cfSpeed = 0 -- extra studs/second (0 = off)
 
 ---------------- Unload the previous copy ----------------
 local playerGui = player:WaitForChild("PlayerGui")
-for _, old in ipairs(playerGui:GetChildren()) do
-	if old:IsA("ScreenGui") and old.Name == "CommandBar" then old:Destroy() end -- triggers its unload (see bottom)
+local coreGui = game:GetService("CoreGui")
+for _, place in ipairs({coreGui, playerGui}) do
+	pcall(function() -- only an executor may look inside CoreGui
+		for _, old in ipairs(place:GetChildren()) do
+			if old:IsA("ScreenGui") and old.Name == "CommandBar" then old:Destroy() end -- triggers its unload (see bottom)
+		end
+	end)
 end
 local connections = {}
 local function track(connection) table.insert(connections, connection) end
@@ -42,7 +47,13 @@ end))
 local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "CommandBar", false, 1000
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = playerGui
+if not pcall(function() gui.Parent = coreGui end) then gui.Parent = playerGui end -- no access to CoreGui: the normal place
+local typing -- the text box you are typing in; Roblox doesn't always report the ones in CoreGui
+gui.DescendantAdded:Connect(function(o)
+	if not o:IsA("TextBox") then return end
+	o.Focused:Connect(function() typing = o end)
+	o.FocusLost:Connect(function() if typing == o then typing = nil end end)
+end)
 
 local function make(class, props, parent)
 	local o = Instance.new(class)
@@ -617,7 +628,7 @@ local function flyStep(dt)
 	h.PlatformStand = true
 	local superman, cf = fly.style == "superman", camera.CFrame
 	local forward, side, up = 0, 0, 0
-	if not UIS:GetFocusedTextBox() then
+	if not (typing or UIS:GetFocusedTextBox()) then
 		local function down(k) return UIS:IsKeyDown(K[k]) and 1 or 0 end
 		forward, side = down("W") - down("S"), down("D") - down("A")
 		up = down("Space") - down("LeftControl")
@@ -2912,6 +2923,45 @@ do
 	}
 end
 
+---------------- Ctrl lock ----------------
+-- Shift lock on the Ctrl key: the mouse stays in the middle, you face where the camera looks,
+-- and the camera sits over your right shoulder
+local CTRL_OFFSET, CTRL_ICON = Vector3.new(1.75, 0, 0), "rbxasset://textures/MouseLockedCursor.png"
+local ctrlLock, ctrlSaved = false, nil -- ctrlSaved: what was there before, to put back
+local function ctrlStep()
+	-- the mouse is free while you use the command bar or settings
+	local free = settings.Visible or bar.Visible or typing ~= nil or UIS:GetFocusedTextBox() ~= nil
+	UIS.MouseBehavior = free and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
+	UIS.MouseIcon = free and ctrlSaved.icon or CTRL_ICON
+	local h, r = hum(), root()
+	if not (h and r) then return end
+	if ctrlSaved.hum ~= h then ctrlSaved.hum, ctrlSaved.offset = h, h.CameraOffset end -- new character
+	h.CameraOffset = CTRL_OFFSET
+	-- flying and head sit already turn you; seats and freeze hold you
+	if flying or sitState.active or h.SeatPart or r.Anchored or h.Health <= 0 then return end
+	h.AutoRotate = false
+	local look, pos = camera.CFrame.LookVector, r.CFrame.Position
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude > 0.01 then r.CFrame = CFrame.lookAt(pos, pos + flat) end
+end
+local function setCtrlLock(on)
+	if on == ctrlLock then return end
+	ctrlLock = on
+	if on then
+		ctrlSaved = {icon = UIS.MouseIcon}
+		RunService:BindToRenderStep("CommandBarCtrlLock", Enum.RenderPriority.Camera.Value + 1, ctrlStep) -- right after the camera moves
+		return
+	end
+	pcall(function() RunService:UnbindFromRenderStep("CommandBarCtrlLock") end)
+	UIS.MouseBehavior, UIS.MouseIcon = Enum.MouseBehavior.Default, ctrlSaved.icon
+	local h = ctrlSaved.hum
+	if h and h.Parent then
+		h.CameraOffset = ctrlSaved.offset
+		if not flying and not sitState.active then h.AutoRotate = true end
+	end
+	ctrlSaved = nil
+end
+
 ---------------- Commands ----------------
 local commands, labels, group = {}, {}, nil
 local function add(name, usage, fn)
@@ -3024,6 +3074,15 @@ add("hsoffset", "hsoffset <x> <y> <z> - adjust the spot", function(x, y, z)
 	notify("Offset: "..table.concat(sitXYZ, ", "))
 end)
 add("coords", "coords - show position", function() notify(tostring(root().Position)) end)
+local function ctrlLockOn()
+	setCtrlLock(true)
+	notify("Ctrl lock on - press "..(keys.CtrlLock == NONE and "(no key set)" or keys.CtrlLock.Name).." to switch")
+end
+local function ctrlLockOff() setCtrlLock(false); notify("Ctrl lock off") end
+add("ctrllock", "ctrllock - shift lock on the Ctrl key", ctrlLockOn)
+add("unctrllock", "unctrllock - turn ctrl lock off", ctrlLockOff)
+add("shiftlock", "shiftlock - same as ctrllock", ctrlLockOn)
+add("unshiftlock", "unshiftlock - same as unctrllock", ctrlLockOff)
 add("fov", "fov <n> - field of view", function(a) change(camera, "FieldOfView", math.clamp(num(a,70),1,120)) end)
 add("zoom", "zoom <n> - max camera zoom", function(a) change(player, "CameraMaxZoomDistance", num(a,128)) end)
 add("time", "time <0-24> - set time (you only)", function(a) change(Lighting, "ClockTime", num(a,14)) end)
@@ -3207,6 +3266,7 @@ local tabResets = {
 		setSitOffset()
 	end,
 	["Camera and screen"] = function()
+		setCtrlLock(false)
 		undo(camera, "FieldOfView")
 		undo(player, "CameraMaxZoomDistance", "CameraMode")
 		cameraBack()
@@ -3241,7 +3301,7 @@ for title, names in pairs({
 	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
 	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
-	["Camera and screen"] = "fov zoom firstperson thirdperson hideui showui",
+	["Camera and screen"] = "ctrllock unctrllock shiftlock unshiftlock fov zoom firstperson thirdperson hideui showui",
 	["World"] = "infbaseplate uninfbaseplate simplegrass unsimplegrass baseplate unbaseplate time day night bright dark fog nofog",
 	["Effects"] = "fire smoke sparkles pointlight unfx ghost unghost restore",
 }) do
@@ -3435,7 +3495,7 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		return
 	end
 	if input:IsFocused() and i.UserInputType == Enum.UserInputType.Keyboard then return suggestKey(i.KeyCode) end
-	if processed then return end
+	if processed or typing then return end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
 			local mouse = player:GetMouse()
@@ -3455,6 +3515,8 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		ftpGo()
 	elseif sitState.active and i.KeyCode == keys.Unsit then
 		unsit("Stopped sitting")
+	elseif i.KeyCode == keys.CtrlLock and not flying then -- flying uses Left Ctrl to go down
+		setCtrlLock(not ctrlLock)
 	elseif i.KeyCode == keys.Fly then
 		setFly(not flying, "normal")
 	elseif i.KeyCode == keys.SFly then
@@ -3508,6 +3570,7 @@ end))
 gui.Destroying:Connect(function()
 	for _, connection in ipairs(connections) do connection:Disconnect() end
 	unsit()
+	setCtrlLock(false)
 	if flying then setFly(false) end
 	setNoclip(false)
 	setAntiFling(false)
@@ -3520,6 +3583,6 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v20 loaded - press "..keys.Open.Name)
+	notify("Command bar v23 loaded - press "..keys.Open.Name)
 	autoSaveLoop()
 end)
