@@ -18,8 +18,8 @@ local BLACK, WHITE, GRAY = Color3.new(0,0,0), Color3.new(1,1,1), Color3.fromRGB(
 
 local K = Enum.KeyCode
 local NONE = K.Unknown
-local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, CtrlLock=K.LeftControl}
-local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","CtrlLock"}
+local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, CtrlLock=K.LeftControl, ShiftLock=K.LeftShift}
+local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","CtrlLock","ShiftLock"}
 local keys = table.clone(defaults)
 local notifications, fg, bg, currentTab = true, WHITE, BLACK, "keys"
 local rebinding
@@ -2923,12 +2923,27 @@ do
 	}
 end
 
----------------- Ctrl lock ----------------
--- Shift lock on the Ctrl key: the mouse stays in the middle, you face where the camera looks,
+---------------- Ctrl lock and shift lock ----------------
+-- The same lock, switched by Ctrl (;ctrllock) or Shift (;shiftlock): the mouse stays in the middle, you face where the camera looks,
 -- and the camera sits over your right shoulder
 local CTRL_OFFSET, CTRL_ICON = Vector3.new(1.75, 0, 0), "rbxasset://textures/MouseLockedCursor.png"
 local ctrlLock, ctrlSaved = false, nil -- ctrlSaved: what was there before, to put back
-local ctrlReady = false -- the Ctrl key only works after ;ctrllock
+local lockKey = nil -- "CtrlLock" or "ShiftLock": the key that switches the lock; none until ;ctrllock or ;shiftlock
+local function useLockKey(which)
+	lockKey = which
+	-- Roblox's own shift lock also uses Shift, so it waits while this one is on
+	if which == "ShiftLock" then
+		pcall(change, player, "DevEnableMouseLock", false)
+	else
+		pcall(undo, player, "DevEnableMouseLock")
+	end
+end
+local function lockPressed(key)
+	local k = lockKey and keys[lockKey]
+	if not k or k == NONE then return false end
+	if lockKey == "CtrlLock" and flying then return false end -- flying uses Left Ctrl to go down
+	return key == k or (k == K.LeftShift and key == K.RightShift) -- either Shift, like Roblox's
+end
 local function ctrlStep()
 	-- the mouse is free while you use the command bar or settings
 	local free = settings.Visible or bar.Visible or typing ~= nil or UIS:GetFocusedTextBox() ~= nil
@@ -3075,20 +3090,20 @@ add("hsoffset", "hsoffset <x> <y> <z> - adjust the spot", function(x, y, z)
 	notify("Offset: "..table.concat(sitXYZ, ", "))
 end)
 add("coords", "coords - show position", function() notify(tostring(root().Position)) end)
-local function ctrlLockOn()
-	ctrlReady = true
+local function lockOn(which, label)
+	useLockKey(which)
 	setCtrlLock(true)
-	notify("Ctrl lock on - press "..(keys.CtrlLock == NONE and "(no key set)" or keys.CtrlLock.Name).." to switch")
+	notify(label.." on - press "..(keys[which] == NONE and "(no key set)" or keys[which].Name).." to switch")
 end
-local function ctrlLockOff()
-	ctrlReady = false -- Ctrl does nothing until ;ctrllock again
+local function lockOff(label)
+	useLockKey(nil) -- the key does nothing until you turn it on again
 	setCtrlLock(false)
-	notify("Ctrl lock off")
+	notify(label.." off")
 end
-add("ctrllock", "ctrllock - turn on, then Ctrl switches it", ctrlLockOn)
-add("unctrllock", "unctrllock - off, Ctrl does nothing", ctrlLockOff)
-add("shiftlock", "shiftlock - same as ctrllock", ctrlLockOn)
-add("unshiftlock", "unshiftlock - same as unctrllock", ctrlLockOff)
+add("ctrllock", "ctrllock - turn on, then Ctrl switches it", function() lockOn("CtrlLock", "Ctrl lock") end)
+add("unctrllock", "unctrllock - off, Ctrl does nothing", function() lockOff("Ctrl lock") end)
+add("shiftlock", "shiftlock - turn on, then Shift switches it", function() lockOn("ShiftLock", "Shift lock") end)
+add("unshiftlock", "unshiftlock - off, Shift does nothing", function() lockOff("Shift lock") end)
 add("fov", "fov <n> - field of view", function(a) change(camera, "FieldOfView", math.clamp(num(a,70),1,120)) end)
 add("zoom", "zoom <n> - max camera zoom", function(a) change(player, "CameraMaxZoomDistance", num(a,128)) end)
 add("time", "time <0-24> - set time (you only)", function(a) change(Lighting, "ClockTime", num(a,14)) end)
@@ -3272,7 +3287,7 @@ local tabResets = {
 		setSitOffset()
 	end,
 	["Camera and screen"] = function()
-		ctrlReady = false
+		useLockKey(nil)
 		setCtrlLock(false)
 		undo(camera, "FieldOfView")
 		undo(player, "CameraMaxZoomDistance", "CameraMode")
@@ -3502,6 +3517,12 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		return
 	end
 	if input:IsFocused() and i.UserInputType == Enum.UserInputType.Keyboard then return suggestKey(i.KeyCode) end
+	-- the lock key works even when the game also uses it (many use Shift to run), but never while typing
+	if i.UserInputType == Enum.UserInputType.Keyboard and lockPressed(i.KeyCode)
+		and not typing and not UIS:GetFocusedTextBox() then
+		setCtrlLock(not ctrlLock)
+		return
+	end
 	if processed or typing then return end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
@@ -3522,8 +3543,6 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		ftpGo()
 	elseif sitState.active and i.KeyCode == keys.Unsit then
 		unsit("Stopped sitting")
-	elseif ctrlReady and i.KeyCode == keys.CtrlLock and not flying then -- flying uses Left Ctrl to go down
-		setCtrlLock(not ctrlLock)
 	elseif i.KeyCode == keys.Fly then
 		setFly(not flying, "normal")
 	elseif i.KeyCode == keys.SFly then
@@ -3577,7 +3596,7 @@ end))
 gui.Destroying:Connect(function()
 	for _, connection in ipairs(connections) do connection:Disconnect() end
 	unsit()
-	ctrlReady = false
+	useLockKey(nil)
 	setCtrlLock(false)
 	if flying then setFly(false) end
 	setNoclip(false)
@@ -3591,6 +3610,6 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v24 loaded - press "..keys.Open.Name)
+	notify("Command bar v25 loaded - press "..keys.Open.Name)
 	autoSaveLoop()
 end)
