@@ -111,16 +111,17 @@ do -- drag the title bar to move the window
 	end))
 end
 local close = make("TextButton", {Size=UDim2.new(0,30,0,30), Position=UDim2.new(1,-30,0,0), Text="X"}, settings)
-local keyTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(0,0,0,30), Text="Keybinds", TextSize=14}, settings)
-local cmdTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(1/5,0,0,30), Text="Commands", TextSize=14}, settings)
-local optTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(2/5,0,0,30), Text="Options", TextSize=14}, settings)
-local customTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(3/5,0,0,30), Text="Customize", TextSize=14}, settings)
-local terrainTab = make("TextButton", {Size=UDim2.new(1/5,0,0,30), Position=UDim2.new(4/5,0,0,30), Text="Baseplate", TextSize=14}, settings)
+local keyTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(0,0,0,30), Text="Keybinds", TextSize=12}, settings)
+local cmdTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(1/6,0,0,30), Text="Commands", TextSize=12}, settings)
+local optTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(2/6,0,0,30), Text="Options", TextSize=12}, settings)
+local customTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(3/6,0,0,30), Text="Customize", TextSize=12}, settings)
+local terrainTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(4/6,0,0,30), Text="Baseplate", TextSize=12}, settings)
+local autoTab = make("TextButton", {Size=UDim2.new(1/6,0,0,30), Position=UDim2.new(5/6,0,0,30), Text="Auto exec", TextSize=12}, settings)
 local function page()
 	return make("ScrollingFrame", {Size=UDim2.new(1,0,1,-60), Position=UDim2.new(0,0,0,60),
 		AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(), ScrollBarThickness=4}, settings)
 end
-local keyPage, cmdPage, optPage, customPage, terrainPage, side = page(), page(), page(), page(), page(), page()
+local keyPage, cmdPage, optPage, customPage, terrainPage, autoPage, side = page(), page(), page(), page(), page(), page(), page()
 local openTerrain -- builds the Baseplate tab the first time you open it
 local terrainTool, terrainSaved, terrainLoading
 side.Size = UDim2.new(0,130,1,-60)
@@ -131,7 +132,7 @@ make("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder}, cmdPage)
 
 local refreshKeys
 local function paintTabs()
-	for id, t in pairs({keys={keyTab,keyPage}, cmds={cmdTab,cmdPage}, opts={optTab,optPage}, custom={customTab,customPage}, terrain={terrainTab,terrainPage}}) do
+	for id, t in pairs({keys={keyTab,keyPage}, cmds={cmdTab,cmdPage}, opts={optTab,optPage}, custom={customTab,customPage}, terrain={terrainTab,terrainPage}, auto={autoTab,autoPage}}) do
 		local on = id == currentTab
 		t[2].Visible = on
 		t[1].BackgroundColor3, t[1].TextColor3 = on and fg or bg, on and bg or fg
@@ -158,6 +159,7 @@ cmdTab.Activated:Connect(function() showTab("cmds") end)
 optTab.Activated:Connect(function() showTab("opts") end)
 customTab.Activated:Connect(function() showTab("custom") end)
 terrainTab.Activated:Connect(function() showTab("terrain") end)
+autoTab.Activated:Connect(function() showTab("auto") end)
 close.Activated:Connect(function() settings.Visible = false end)
 gear.Activated:Connect(function()
 	if settings.Visible then settings.Visible = false else showTab("keys") end
@@ -190,8 +192,9 @@ row(keyPage, #actions + 1, "Reset all keybinds").Activated:Connect(function()
 end)
 refreshKeys()
 
+local quietNotify = false -- true while auto exec turns things on
 local function notify(msg)
-	if not notifications then return end
+	if not notifications or quietNotify then return end
 	status.Text, status.Visible = msg, true
 	task.delay(3, function() if status.Text == msg then status.Visible = false end end)
 end
@@ -401,8 +404,8 @@ do
 		hideAfter = tonumber(v:match("%d+")) -- nil when Off
 		active()
 	end)
-	row(optPage, 7, "Reset options").Activated:Connect(function()
-		for _, label in ipairs({"Menu theme","Fly speed","Notifications","Menu corners","Auto-hide bar","Anti-fling"}) do options[label].set(nil) end
+	row(optPage, 13, "Reset options").Activated:Connect(function()
+		for _, label in ipairs({"Menu theme","Fly speed","Notifications","Menu corners","Auto-hide bar","Anti-fling","ESP chams","ESP outline","ESP names","ESP health","ESP transparent","ESP team colors"}) do options[label].set(nil) end
 		notify("Options reset")
 	end)
 	bar:GetPropertyChangedSignal("Visible"):Connect(active)
@@ -803,7 +806,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	grassFolder.Parent = workspace
 
 	-- Remembers local baseplate visibility for exact restoration
-	env.TerrainOrigTrans = setmetatable({}, { __mode = "k" })
+	env.TerrainOrigTrans = {} -- not a weak table: Roblox can drop parts from those while they still exist
 	local origTrans = env.TerrainOrigTrans
 
 	-- ============================================================
@@ -880,13 +883,13 @@ local function loadTerrain(page, saved, floor, onUnload)
 	local baseplateColor = PLATE_COLOR
 	local manualBaseplateColor = PLATE_COLOR
 	local useOriginalPlateColors = false
-	local originalPlateMaterials = setmetatable({}, {__mode = "k"})
+	local originalPlateMaterials = {}
 	local colorTarget = "Baseplates"
 	local function target() return state.material == Enum.Material.Grass and "Grass" or colorTarget end
 	-- Grass without bumps is the command bar's endless floor; everything else is terrain
 	local function usesFloor() return state.material == Enum.Material.Grass and CHOPS[state.chopIdx].amp == 0 end
 	local syncPicker -- shows the right color in the picker after the material changed
-	local originalPlateColors = setmetatable({}, {__mode = "k"})
+	local originalPlateColors = {}
 	local rainbow = false
 
 	-- Your saved choices from last time
@@ -911,7 +914,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	 if m.mat then originalColors[m.mat] = terrain:GetMaterialColor(m.mat) end
 	end
 	local plates = {}          -- set of baseplate parts: part -> true
-	local originalPlateCFrames = setmetatable({}, {__mode = "k"})
+	local originalPlateCFrames = {}
 	local built = {}           -- chunk key -> { x, y, z, mat }
 	local builtCount = 0
 	local grass = {}           -- chunk key -> { folder, x, z, amp, top, chop }
@@ -2923,6 +2926,251 @@ do
 	}
 end
 
+---------------- Hide players ----------------
+-- Makes people vanish from your screen only: body, name, effects and sounds, and you walk through them
+local Esp, Hide, LowGfx = {on = false}, {}, {on = false}
+do
+	local hidden = {} -- [UserId] = true
+	-- [object] = {property = value before}. Not a weak table: Roblox can drop parts from those
+	-- while they still exist, and then they couldn't be put back.
+	local saved = {}
+	local function set(o, props)
+		local old = saved[o] or {}
+		for k, v in pairs(props) do
+			pcall(function()
+				if old[k] == nil then old[k] = o[k] end
+				o[k] = v
+			end)
+		end
+		saved[o] = old
+	end
+	local OFF = {Enabled = false}
+	local function hideObject(o)
+		if o:IsA("BasePart") then
+			set(o, {LocalTransparencyModifier = 1, CanCollide = false})
+		elseif o:IsA("Decal") then -- faces and textures
+			set(o, {LocalTransparencyModifier = 1})
+		elseif o:IsA("Humanoid") then -- name and health bar over their head
+			set(o, {DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None})
+		elseif o:IsA("Sound") then
+			set(o, {Volume = 0})
+		elseif o:IsA("LayerCollector") or o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Fire")
+			or o:IsA("Smoke") or o:IsA("Sparkles") or o:IsA("Light") or o:IsA("Highlight") then
+			set(o, OFF)
+		end
+	end
+	local function show(character)
+		for _, o in ipairs(character:GetDescendants()) do
+			local old = saved[o]
+			if old then
+				for k, v in pairs(old) do pcall(function() o[k] = v end) end
+				saved[o] = nil
+			end
+			-- other players' parts are always fully shown normally, so never leave one invisible
+			if o:IsA("BasePart") or o:IsA("Decal") then pcall(function() o.LocalTransparencyModifier = 0 end) end
+		end
+		for o in pairs(saved) do -- forget parts of old characters that are gone
+			if not o.Parent then saved[o] = nil end
+		end
+	end
+	Hide.owner = function(o) -- the player whose character this is part of
+		while o and o ~= workspace do
+			local p = Players:GetPlayerFromCharacter(o)
+			if p then return p end
+			o = o.Parent
+		end
+	end
+	Hide.isHidden = function(p) return hidden[p.UserId] == true end
+	Hide.set = function(p, on)
+		hidden[p.UserId] = on or nil
+		if not on and p.Character then show(p.Character) end -- hiding happens in the loop below
+	end
+	Hide.clear = function()
+		for _, p in ipairs(Players:GetPlayers()) do
+			if hidden[p.UserId] then Hide.set(p, false) end
+		end
+		hidden = {}
+	end
+	-- Every frame, so new parts (respawns, tools, hats) vanish too, and the game can't turn collision back on
+	track(RunService.Stepped:Connect(function()
+		if not next(hidden) then return end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if hidden[p.UserId] and p ~= player and p.Character then
+				for _, o in ipairs(p.Character:GetDescendants()) do
+					if not saved[o] then
+						hideObject(o)
+					elseif o:IsA("BasePart") and o.CanCollide then
+						o.CanCollide = false
+					end
+				end
+			end
+		end
+	end))
+end
+
+---------------- ESP ----------------
+-- Everyone else, through walls: chams (color), outline, name and distance, health. Only you see it.
+do
+	local look = {chams = true, outline = true, names = true, health = true, transparent = false, team = true}
+	local screen = Instance.new("ScreenGui")
+	screen.Name, screen.ResetOnSpawn = "CommandBarESP", false
+	if not pcall(function() screen.Parent = coreGui end) then screen.Parent = playerGui end
+	gui.Destroying:Connect(function() screen:Destroy() end)
+	local marks = {} -- [player] = what was made for them
+	local RED, GREEN = Color3.fromRGB(255, 60, 60), Color3.fromRGB(60, 220, 90)
+	local function remove(p)
+		local m = marks[p]
+		if m then
+			m.highlight:Destroy()
+			m.tag:Destroy()
+			marks[p] = nil
+		end
+	end
+	local function build(p, character)
+		remove(p)
+		local m = {character = character}
+		m.highlight = Instance.new("Highlight")
+		m.highlight.Name, m.highlight.Adornee = p.Name, character
+		m.highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		m.highlight.Parent = screen
+		m.tag = Instance.new("BillboardGui")
+		m.tag.Name, m.tag.AlwaysOnTop, m.tag.LightInfluence = p.Name, true, 0
+		m.tag.Size, m.tag.StudsOffset = UDim2.fromOffset(220, 44), Vector3.new(0, 2.5, 0)
+		m.tag.Parent = screen
+		local function label(y, height, size)
+			local l = Instance.new("TextLabel")
+			l.BackgroundTransparency, l.Size, l.Position = 1, UDim2.new(1, 0, 0, height), UDim2.fromOffset(0, y)
+			l.Font, l.TextSize, l.TextColor3 = Enum.Font.GothamBold, size, WHITE
+			l.TextStrokeTransparency, l.TextStrokeColor3 = 0, BLACK
+			l.Parent = m.tag
+			return l
+		end
+		m.name, m.info = label(0, 16, 14), label(16, 14, 12)
+		m.bar = Instance.new("Frame")
+		m.bar.AnchorPoint, m.bar.Position, m.bar.Size = Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 34), UDim2.fromOffset(80, 5)
+		m.bar.BackgroundColor3, m.bar.BorderSizePixel = BLACK, 0
+		m.bar.Parent = m.tag
+		m.fill = Instance.new("Frame")
+		m.fill.BorderSizePixel = 0
+		m.fill.Parent = m.bar
+		marks[p] = m
+		return m
+	end
+	local function update()
+		for p in pairs(marks) do
+			if p.Parent ~= Players or not Esp.on or Hide.isHidden(p) then remove(p) end
+		end
+		if not Esp.on then return end
+		local me = root()
+		for _, p in ipairs(Players:GetPlayers()) do
+			local character = p.Character
+			local h = character and character:FindFirstChildOfClass("Humanoid")
+			local part = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+			if p == player or not (h and part) or Hide.isHidden(p) then
+				remove(p)
+			else
+				local m = marks[p]
+				if not m or m.character ~= character then m = build(p, character) end
+				local color = look.team and p.Team and p.TeamColor.Color or RED
+				local hl = m.highlight
+				hl.FillColor, hl.OutlineColor = color, WHITE
+				hl.FillTransparency = look.chams and (look.transparent and 0.8 or 0.35) or 1
+				hl.OutlineTransparency = look.outline and 0 or 1
+				hl.Enabled = look.chams or look.outline
+				m.tag.Adornee, m.tag.Enabled = part, look.names or look.health
+				m.name.Visible, m.name.TextColor3 = look.names, color
+				m.name.Text = p.DisplayName.." (@"..p.Name..")"
+				local hp, max = math.max(h.Health, 0), math.max(h.MaxHealth, 1)
+				local text = {}
+				if look.names and me then table.insert(text, math.floor((part.Position - me.Position).Magnitude + 0.5).." studs") end
+				if look.health then table.insert(text, math.floor(hp + 0.5).." HP") end
+				m.info.Text = table.concat(text, "  |  ")
+				m.bar.Visible = look.health
+				m.fill.Size = UDim2.fromScale(math.clamp(hp / max, 0, 1), 1)
+				m.fill.BackgroundColor3 = RED:Lerp(GREEN, math.clamp(hp / max, 0, 1))
+			end
+		end
+	end
+	local elapsed = 0
+	track(RunService.Heartbeat:Connect(function(dt)
+		elapsed = elapsed + dt
+		if elapsed < 0.1 then return end
+		elapsed = 0
+		update()
+	end))
+	Esp.set = function(on)
+		Esp.on = on
+		update()
+	end
+	-- What it shows, in Options (saved); the first choice is the default
+	for i, o in ipairs({{"ESP chams","chams"}, {"ESP outline","outline"}, {"ESP names","names"}, {"ESP health","health"},
+		{"ESP transparent","transparent",true}, {"ESP team colors","team"}}) do
+		local key = o[2]
+		option(optPage, 6 + i, o[1], o[3] and {"Off","On"} or {"On","Off"}, function(v)
+			look[key] = v == "On"
+			update()
+		end)
+	end
+end
+
+---------------- Low graphics ----------------
+-- Plain materials, no shadows, textures or effects, for more FPS. Everything goes back with ;unlowgfx.
+do
+	local saved = {} -- not a weak table, for the same reason as Hide's
+	local function set(o, props)
+		local old = saved[o] or {}
+		for k, v in pairs(props) do
+			pcall(function()
+				if old[k] == nil then old[k] = o[k] end
+				o[k] = v
+			end)
+		end
+		saved[o] = old
+	end
+	local function lower(o)
+		if o:IsA("Terrain") or Hide.owner(o) then return end -- characters keep their look
+		if o:IsA("BasePart") then
+			if o.Name == "CommandBarFloor" or o:FindFirstAncestor("TerrainGrassBlades") then return end
+			set(o, {Material = Enum.Material.SmoothPlastic, Reflectance = 0, CastShadow = false})
+		elseif o:IsA("Decal") then -- includes textures
+			set(o, {Transparency = 1})
+		elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Fire") or o:IsA("Smoke")
+			or o:IsA("Sparkles") or o:IsA("PostEffect") or o:IsA("Clouds") then
+			set(o, {Enabled = false})
+		elseif o:IsA("Atmosphere") then
+			set(o, {Density = 0, Haze = 0, Glare = 0})
+		end
+	end
+	local conns = {}
+	LowGfx.set = function(on)
+		if on == LowGfx.on then return end
+		LowGfx.on = on
+		for _, c in ipairs(conns) do c:Disconnect() end
+		conns = {}
+		if not on then
+			for o, old in pairs(saved) do
+				for k, v in pairs(old) do pcall(function() o[k] = v end) end
+			end
+			saved = {}
+			return
+		end
+		set(Lighting, {GlobalShadows = false})
+		set(workspace.Terrain, {Decoration = false, WaterWaveSize = 0, WaterWaveSpeed = 0, WaterReflectance = 0})
+		for _, place in ipairs({workspace, Lighting}) do
+			table.insert(conns, place.DescendantAdded:Connect(function(o) if LowGfx.on then lower(o) end end))
+		end
+		task.spawn(function() -- a little at a time, so big maps don't freeze
+			for _, place in ipairs({workspace, Lighting}) do
+				for i, o in ipairs(place:GetDescendants()) do
+					if not LowGfx.on then return end
+					lower(o)
+					if i % 2000 == 0 then task.wait() end
+				end
+			end
+		end)
+	end
+end
+
 ---------------- Ctrl lock and shift lock ----------------
 -- The same lock, switched by Ctrl (;ctrllock) or Shift (;shiftlock): the mouse stays in the middle, you face where the camera looks,
 -- and the camera sits over your right shoulder
@@ -3104,6 +3352,44 @@ add("ctrllock", "ctrllock - turn on, then Ctrl switches it", function() lockOn("
 add("unctrllock", "unctrllock - off, Ctrl does nothing", function() lockOff("Ctrl lock") end)
 add("shiftlock", "shiftlock - turn on, then Shift switches it", function() lockOn("ShiftLock", "Shift lock") end)
 add("unshiftlock", "unshiftlock - off, Shift does nothing", function() lockOff("Shift lock") end)
+add("esp", "esp - see everyone through walls", function() Esp.set(true); notify("ESP on") end)
+add("unesp", "unesp - turn ESP off", function() Esp.set(false); notify("ESP off") end)
+for _, o in ipairs({{"chams","ESP chams","colored bodies"}, {"espnames","ESP names","name and distance"},
+	{"esphealth","ESP health","health bar"}, {"esptransparent","ESP transparent","see-through chams"},
+	{"espoutline","ESP outline","outline"}}) do
+	local name, label, what = o[1], o[2], o[3]
+	add(name, name.." - ESP "..what, function()
+		options[label].set("On")
+		Esp.set(true)
+		notify(label.." on")
+	end)
+	add("un"..name, "un"..name.." - no "..what, function()
+		options[label].set("Off")
+		notify(label.." off")
+	end)
+end
+local function hideCommand(on)
+	return function(...)
+		local name = table.concat({...}, " ")
+		if name:lower() == "all" then
+			if on then
+				for _, p in ipairs(Players:GetPlayers()) do if p ~= player then Hide.set(p, true) end end
+			else
+				Hide.clear()
+			end
+			return notify(on and "Everyone hidden" or "Everyone shown")
+		end
+		local p = find(name)
+		if not p then return notify("Player not found") end
+		Hide.set(p, on)
+		notify((on and "Hidden: " or "Shown: ")..p.Name)
+	end
+end
+add("hide", "hide <player/all> - make them vanish (you only)", hideCommand(true))
+add("unhide", "unhide <player/all> - show them again", hideCommand(false))
+add("lowgfx", "lowgfx - low graphics, more FPS", function() LowGfx.set(true); notify("Low graphics on") end)
+add("unlowgfx", "unlowgfx - normal graphics", function() LowGfx.set(false); notify("Low graphics off") end)
+add("autoexec", "autoexec - open the Auto exec tab", function() showTab("auto") end)
 add("fov", "fov <n> - field of view", function(a) change(camera, "FieldOfView", math.clamp(num(a,70),1,120)) end)
 add("zoom", "zoom <n> - max camera zoom", function(a) change(player, "CameraMaxZoomDistance", num(a,128)) end)
 add("time", "time <0-24> - set time (you only)", function(a) change(Lighting, "ClockTime", num(a,14)) end)
@@ -3116,6 +3402,39 @@ add("players", "players - list players", function()
 	notify(table.concat(t, ", "))
 end)
 add("rejoin", "rejoin - rejoin the game", function() TeleportService:Teleport(game.PlaceId, player) end)
+local function serverHop() -- another public server with room, or any server if the list can't be read
+	local function get(url)
+		local ok, body = pcall(function() return game:HttpGet(url) end)
+		if ok and type(body) == "string" then return body end
+		local send = request or http_request or (syn and syn.request) -- whichever your executor has
+		if send then
+			ok, body = pcall(function() return send({Url = url, Method = "GET"}).Body end)
+			if ok and type(body) == "string" then return body end
+		end
+	end
+	local servers, cursor = {}, nil
+	for _ = 1, 3 do
+		local body = get("https://games.roblox.com/v1/games/"..game.PlaceId.."/servers/Public?sortOrder=Desc&limit=100"
+			..(cursor and "&cursor="..cursor or ""))
+		local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+		if not (ok and type(data) == "table" and type(data.data) == "table") then break end
+		for _, server in ipairs(data.data) do
+			local playing, max = tonumber(server.playing), tonumber(server.maxPlayers)
+			if server.id ~= game.JobId and playing and max and playing < max then table.insert(servers, server.id) end
+		end
+		cursor = data.nextPageCursor
+		if #servers > 0 or type(cursor) ~= "string" then break end
+	end
+	if #servers > 0 then
+		notify("Server hopping...")
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[math.random(#servers)], player)
+	else
+		notify("Couldn't get the server list - joining any server")
+		TeleportService:Teleport(game.PlaceId, player)
+	end
+end
+add("serverhop", "serverhop - join a different server", serverHop)
+add("hop", "hop - same as serverhop", serverHop)
 
 -- More commands
 local StarterGui = game:GetService("StarterGui")
@@ -3294,7 +3613,8 @@ local tabResets = {
 		cameraBack()
 		if uiHidden then commands.showui() end
 	end,
-	["World"] = function() clearFloor(); if terrainTool then terrainTool.off() end; undo(Lighting, "ClockTime", "Brightness", "GlobalShadows", "FogEnd") end,
+	["ESP"] = function() Esp.set(false); Hide.clear() end,
+	["World"] = function() clearFloor(); LowGfx.set(false); if terrainTool then terrainTool.off() end; undo(Lighting, "ClockTime", "Brightness", "GlobalShadows", "FogEnd") end,
 	["Effects"] = function()
 		clearFx("Effects")
 		if char() then visibility(0) end
@@ -3319,12 +3639,13 @@ add("resetall", "resetall - undo every tab on the left", resetAll)
 
 ---------------- Sections ----------------
 for title, names in pairs({
-	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin",
+	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec",
+	["ESP"] = "esp unesp chams unchams espoutline unespoutline espnames unespnames esphealth unesphealth esptransparent unesptransparent hide unhide",
 	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
 	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
 	["Camera and screen"] = "ctrllock unctrllock shiftlock unshiftlock fov zoom firstperson thirdperson hideui showui",
-	["World"] = "infbaseplate uninfbaseplate simplegrass unsimplegrass baseplate unbaseplate time day night bright dark fog nofog",
+	["World"] = "infbaseplate uninfbaseplate simplegrass unsimplegrass baseplate unbaseplate lowgfx unlowgfx time day night bright dark fog nofog",
 	["Effects"] = "fire smoke sparkles pointlight unfx ghost unghost restore",
 }) do
 	for name in names:gmatch("%S+") do
@@ -3350,7 +3671,7 @@ pick = function(title)
 	end
 	cmdPage.CanvasPosition = Vector2.zero
 end
-for _, title in ipairs({"Menus and players","Movement","Teleport","Head sit","Camera and screen","World",
+for _, title in ipairs({"Menus and players","Movement","Teleport","Head sit","ESP","Camera and screen","World",
 	"Effects","Colors","Materials","Quick values","Emotes"}) do
 	local b = make("TextButton", {Size=UDim2.new(1,-6,0,30), Text=title, TextSize=13, TextWrapped=true}, side)
 	sectionButtons[title] = b
@@ -3387,22 +3708,28 @@ do
 		end
 	end
 	local function addPlayers(word, typed)
-		local quick = {}
+		local quick, last = {}, {}
 		if labels[word].usage:find("nearest", 1, true) then
 			for _, name in ipairs({"nearest","random"}) do
 				if name:sub(1, #typed) == typed then table.insert(quick, {text=name, fill=word.." "..name}) end
 			end
 		end
-		local quickFirst = typed == "" or typed == "nearest" or typed == "random"
-		if quickFirst then matches = quick end
+		if labels[word].usage:find("/all>", 1, true) and ("all"):sub(1, #typed) == typed then
+			table.insert(typed == "all" and quick or last, {text="all", fill=word.." all"})
+		end
+		local quickFirst = typed == "" or typed == "nearest" or typed == "random" or typed == "all"
+		if quickFirst and #quick > 0 then matches = quick end
 		for _, p in ipairs(matchPlayers(typed)) do
 			if #matches >= MAX then break end
 			table.insert(matches, {text=p.DisplayName.." (@"..p.Name..")", fill=word.." "..p.Name})
 		end
-		if not quickFirst then
+		if not (quickFirst and #quick > 0) then
 			for _, match in ipairs(quick) do
 				if #matches < MAX then table.insert(matches, match) end
 			end
+		end
+		for _, match in ipairs(last) do
+			if #matches < MAX then table.insert(matches, match) end
 		end
 		if #matches == 0 then matches[1] = {text="No player found"} end
 	end
@@ -3591,6 +3918,86 @@ track(player.CharacterAdded:Connect(function()
 	flying, spinner, following, clipped = false, nil, nil, {}
 end))
 
+---------------- Auto exec tab ----------------
+-- What turns on by itself every time the script runs, including from your executor's auto execute folder
+local runAuto
+do
+	local list = {
+		{"ESP", "esp"}, {"Hide everyone", "hide all"}, {"Infinite baseplate", "infbaseplate"}, {"Low graphics", "lowgfx"},
+		{"Ctrl lock", "ctrllock"}, {"Shift lock", "shiftlock"}, {"FTP (F teleports to mouse)", "ftp"},
+		{"Click TP", "clicktp"}, {"Noclip", "noclip"}, {"Full bright", "bright"}, {"No fog", "nofog"},
+	}
+	local on, extra = {}, ""
+	make("TextLabel", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,10), BorderSizePixel=0, TextSize=13,
+		TextWrapped=true, Text="Turned on every time the script runs. Click to switch."}, autoPage)
+	local buttons, antiFlingRow = {}, nil
+	local function paint()
+		for i, item in ipairs(list) do buttons[i].Text = item[1]..": "..(on[item[2]] and "On" or "Off") end
+		antiFlingRow.Text = "Anti-fling: "..options["Anti-fling"].get().." (same as Options)"
+	end
+	for i, item in ipairs(list) do
+		buttons[i] = row(autoPage, i + 1, "")
+		buttons[i].Activated:Connect(function()
+			on[item[2]] = not on[item[2]] or nil
+			paint()
+		end)
+	end
+	local n = #list + 2
+	antiFlingRow = row(autoPage, n, "")
+	antiFlingRow.Activated:Connect(function()
+		local o = options["Anti-fling"]
+		o.set(o.get() == "On" and "Off" or "On")
+		paint()
+	end)
+	make("TextLabel", {Size=UDim2.new(1,-20,0,24), Position=UDim2.new(0,10,0,10+n*42), BorderSizePixel=0, TextSize=13,
+		TextXAlignment=Enum.TextXAlignment.Left, Text="Also run these (split with ;)"}, autoPage)
+	local box = make("TextBox", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,36+n*42), Text="",
+		PlaceholderText="speed 30; fov 90", PlaceholderColor3=GRAY, ClearTextOnFocus=false, ClipsDescendants=true,
+		TextXAlignment=Enum.TextXAlignment.Left}, autoPage)
+	box.FocusLost:Connect(function() extra = box.Text end)
+	make("TextButton", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,80+n*42), Text="Turn all off"}, autoPage)
+		.Activated:Connect(function()
+			on, extra, box.Text = {}, "", ""
+			paint()
+		end)
+	autoTab.Activated:Connect(paint) -- Anti-fling may have changed in Options
+	options["Auto exec"] = { -- saved with the other options
+		get = function()
+			local names = {}
+			for cmd in pairs(on) do table.insert(names, cmd) end
+			table.sort(names)
+			return {on = names, extra = extra}
+		end,
+		set = function(value)
+			if type(value) ~= "table" then return end
+			on = {}
+			for _, cmd in ipairs(type(value.on) == "table" and value.on or {}) do on[cmd] = true end
+			extra = type(value.extra) == "string" and value.extra or ""
+			box.Text = extra
+			paint()
+		end,
+	}
+	paint()
+	runAuto = function()
+		local wanted = {}
+		for _, item in ipairs(list) do
+			if on[item[2]] then table.insert(wanted, item[2]) end
+		end
+		for cmd in extra:gmatch("[^;\n]+") do
+			if cmd:match("%S") then table.insert(wanted, cmd) end
+		end
+		if #wanted == 0 then return end
+		for _ = 1, 200 do -- wait up to 20 seconds for your character
+			if hum() and root() then break end
+			task.wait(0.1)
+		end
+		quietNotify = true
+		for _, cmd in ipairs(wanted) do run(cmd) end
+		quietNotify = false
+		notify("Auto exec: turned on "..#wanted..(#wanted == 1 and " thing" or " things"))
+	end
+end
+
 ---------------- Unload ----------------
 -- Runs when this copy's gui is destroyed, which a newer copy does as it starts
 gui.Destroying:Connect(function()
@@ -3602,6 +4009,8 @@ gui.Destroying:Connect(function()
 	setNoclip(false)
 	setAntiFling(false)
 	clearFloor()
+	Hide.clear()
+	LowGfx.set(false)
 	if terrainTool then terrainTool.unload() end -- puts the ground back
 	unspin()
 	clearFx()
@@ -3610,6 +4019,7 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v25 loaded - press "..keys.Open.Name)
+	notify("Command bar v27 loaded - press "..keys.Open.Name)
+	task.spawn(runAuto)
 	autoSaveLoop()
 end)
