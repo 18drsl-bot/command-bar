@@ -4762,7 +4762,8 @@ end)()
 		end})
 	end
 	-- which window each command opens
-	local opens = {fps="fps", ping="fps", count="fps", fly="fly", sfly="fly", cfspeed="cfspeed",
+	local opens = {fps="fps", ping="fps", count="fps", fly="fly", sfly="fly", -- (cfspeed opens nothing: ;guicfspeed does)
+		
 		speed="movement", jump="movement", gravity="movement", noclip="movement", fov="camera", zoom="camera",
 		coords="coords", freecam="freecam", fc="freecam", esp="esp", chams="esp", espoutline="esp", espnames="esp", esphealth="esp", esptransparent="esp"}
 
@@ -4928,6 +4929,12 @@ end)()
 
 	group = "Menus and players"
 	add("fps", "fps - live FPS, ping and players window", function() openWindow("fps") end)
+	group = "Movement"
+	add("guicfspeed", "guicfspeed <n> - the CFrame speed window (a number also turns cfspeed on)", function(a)
+		if tonumber(a) then commands.cfspeed(a) end
+		openWindow("cfspeed")
+	end)
+	group = "Menus and players"
 	add("unfps", "unfps - close the FPS window", function() close("fps") end)
 	add("executor", "executor - a window to run your own Lua", function() openWindow("executor") end)
 	add("exec", "exec - same as executor", function() openWindow("executor") end)
@@ -5069,7 +5076,7 @@ end)()
 for title, names in pairs({
 	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec antivcb fps unfps closewindows antiafk unantiafk executor exec lagcheck",
 	["ESP"] = "esp unesp chams unchams espoutline unespoutline espnames unespnames esphealth unesphealth esptransparent unesptransparent hide unhide permhide unpermhide permmute unpermmute permlist locate unlocate mm2 mm2esp unmm2esp mm2gun unmm2gun mm2roles",
-	["Movement"] = "speed cfspeed uncfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit unsit infjump uninfjump fakefling stareat unstare leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
+	["Movement"] = "speed cfspeed uncfspeed guicfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit unsit infjump uninfjump fakefling stareat unstare leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
 	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
 	["Camera and screen"] = "ctrllock unctrllock shiftlock unshiftlock fov zoom firstperson thirdperson hideui showui freecam unfreecam fc unfc",
@@ -5454,7 +5461,7 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar v40 loaded in "..guiHome..(guiHome == "PlayerGui" and " (CoreGui blocked)" or "").." - press "..keys.Open.Name)
+	notify("Command bar loaded in "..guiHome..(guiHome == "PlayerGui" and " (CoreGui blocked)" or "").." - press "..keys.Open.Name)
 	task.spawn(runAuto)
 	autoSaveLoop()
 end)
