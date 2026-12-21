@@ -2438,18 +2438,63 @@ local function undo(obj, ...)
 end
 
 ---------------- FTP ----------------
--- While ;ftp is on, the FTP key (F by default) teleports you to your mouse
-local ftp, unsit = false, nil
-local function ftpGo()
-	local h, r, mouse = hum(), root(), player:GetMouse()
-	local part = mouse.Target
-	if not (h and r and part) or h.Health <= 0 then return end
-	if part.Transparency >= 1 and part.CanCollide then return end -- invisible walls
-	local pos = mouse.Hit.Position
-	if pos.Y < -100 then return end
-	unsit()
-	r.CFrame = CFrame.new(pos + Vector3.new(0,3,0))
-end
+-- While ;ftp is on, the FTP key (F by default) teleports you to your mouse, as many times as you like
+local ftp, unsit, ftpGo = false, nil, nil
+;(function() -- a function so its helpers don't count against the 200 locals the main script may have
+	local warned = 0 -- when "point at something" was last said (so holding the key doesn't spam it)
+	local function solid(part) return part.CanCollide and part.Transparency < 0.95 end
+
+	local function spot() -- where the mouse points: the first thing you can see and stand on
+		local mouse = player:GetMouse()
+		local part = mouse.Target
+		if not part then return nil end -- the sky
+		local hitPos = mouse.Hit.Position
+		if solid(part) then return hitPos end
+		-- An invisible wall, a zone or an effect is in the way: look past it along the same line, up to 20 of them deep
+		local cam = workspace.CurrentCamera
+		if not cam then return nil end
+		local from = cam.CFrame.Position
+		local direction = (hitPos - from).Unit * 5000
+		local skip = {part, char()}
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		for _ = 1, 20 do
+			params.FilterDescendantsInstances = skip
+			local hit = workspace:Raycast(from, direction, params)
+			if not hit then return nil end
+			if solid(hit.Instance) then return hit.Position end
+			table.insert(skip, hit.Instance)
+		end
+		return nil
+	end
+
+	ftpGo = function()
+		local h, r = hum(), root()
+		if not (h and r) or h.Health <= 0 then return end
+		local pos = spot()
+		local void = tonumber(workspace.FallenPartsDestroyHeight) or -500
+		if pos and void == void and pos.Y < void + 10 then pos = nil end -- would land you in the void (fine with ;infvoid)
+		if not pos then
+			if os.clock() >= warned then
+				warned = os.clock() + 2
+				notify("FTP: point your mouse at something to stand on")
+			end
+			return
+		end
+		unsit() -- off someone's head
+		if h.SeatPart then -- out of a car or chair first, or it comes along
+			h.Sit = false
+			task.wait()
+			r = root()
+			if not r then return end
+		end
+		r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero -- no falling speed carried over
+		local target = pos + Vector3.new(0, 3, 0)
+		local look = r.CFrame.LookVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		char():PivotTo(flat.Magnitude > 0.01 and CFrame.lookAt(target, target + flat) or CFrame.new(target)) -- keeps facing the same way
+	end
+end)()
 
 ---------------- Head sit ----------------
 -- This is the HeadSit script itself, without its window
@@ -5285,6 +5330,12 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		setCtrlLock(not ctrlLock)
 		return
 	end
+	-- FTP works even when the game uses the key too (a "press F" prompt nearby used to swallow it), but never while typing
+	if ftp and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode == keys.FTP and keys.FTP ~= NONE
+		and not typing and not UIS:GetFocusedTextBox() then
+		if hum() and root() then task.spawn(ftpGo) end
+		return
+	end
 	if processed or typing then return end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
@@ -5301,8 +5352,6 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		if settings.Visible then settings.Visible = false else showTab("keys") end
 	elseif not (hum() and root()) then
 		return
-	elseif ftp and i.KeyCode == keys.FTP then
-		ftpGo()
 	elseif sitState.active and i.KeyCode == keys.Unsit then
 		unsit("Stopped sitting")
 	elseif i.KeyCode == keys.Fly then
