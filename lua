@@ -1,4 +1,6 @@
+--!nocheck
 -- LocalScript: put in StarterPlayer > StarterPlayerScripts
+local exec = getfenv() -- where your executor keeps its own functions (writefile, setclipboard...); they are nil without one
 -- Auto execute runs this before the game is ready, so wait for everything it needs first
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
@@ -18,8 +20,8 @@ local BLACK, WHITE, GRAY = Color3.new(0,0,0), Color3.new(1,1,1), Color3.fromRGB(
 
 local K = Enum.KeyCode
 local NONE = K.Unknown
-local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, ["Fly boost"]=NONE, CtrlLock=K.LeftControl, ShiftLock=K.LeftShift, Freecam=NONE, Sit=NONE}
-local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","Fly boost","CtrlLock","ShiftLock","Freecam","Sit"}
+local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, ["Fly boost"]=NONE, ShiftLock=K.LeftShift, Freecam=NONE, Sit=NONE, ["Auto clicker"]=K.F6}
+local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","Fly boost","ShiftLock","Freecam","Sit","Auto clicker"}
 local keys = table.clone(defaults)
 local notifications, fg, bg, currentTab = true, WHITE, BLACK, "keys"
 local rebinding
@@ -33,8 +35,8 @@ local coreGui = game:GetService("CoreGui")
 -- Your executor's hidden folder inside CoreGui, if it has one (the safest place for windows)
 local hiddenUi = nil
 pcall(function()
-	if type(gethui) == "function" then
-		local folder = gethui()
+	if type(exec.gethui) == "function" then
+		local folder = exec.gethui()
 		if typeof(folder) == "Instance" then hiddenUi = folder end
 	end
 end)
@@ -85,9 +87,14 @@ gui.DescendantAdded:Connect(function(o)
 	o.Focused:Connect(function() typing = o end)
 	o.FocusLost:Connect(function() if typing == o then typing = nil end end)
 end)
+-- true while you are typing. A box that is gone or no longer focused is forgotten here, so keys and chat never stay blocked
+local function isTyping()
+	if typing and not (typing.Parent and typing:IsFocused()) then typing = nil end
+	return typing ~= nil or UIS:GetFocusedTextBox() ~= nil
+end
 
 local function make(class, props, parent)
-	local o = Instance.new(class)
+	local o: any = Instance.new(class)
 	if o:IsA("GuiObject") then
 		o.BackgroundColor3, o.BorderColor3, o.BorderSizePixel = BLACK, WHITE, 1
 	end
@@ -117,17 +124,6 @@ local status = make("TextLabel", {Size=UDim2.new(0,420,0,24), Position=UDim2.new
 bar.ZIndex, status.ZIndex = 11, 10 -- always above the settings window, so you can click and type in it
 
 local settings = make("Frame", {Size=UDim2.new(0,460,0,400), Position=UDim2.new(0.5,-230,0.5,-200), Visible=false, Active=true}, gui)
-;(function() -- shrinks the whole window on a small screen (a phone) so all of it fits
-	local scale = Instance.new("UIScale")
-	scale.Parent = settings
-	local function fit()
-		local screen = gui.AbsoluteSize
-		if screen.X < 100 or screen.Y < 100 then return end -- not measured yet
-		scale.Scale = math.min(1, (screen.X - 20) / 460, (screen.Y - 20) / 400)
-	end
-	fit()
-	track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
-end)()
 local titleBar = make("TextLabel", {Size=UDim2.new(1,-30,0,30), Text="Settings", Active=true}, settings)
 ;(function() -- drag the title bar to move the window
 	local T = Enum.UserInputType
@@ -161,15 +157,15 @@ local terrainTab = make("TextButton", {Size=UDim2.new(1/7,0,0,30), Position=UDim
 local autoTab = make("TextButton", {Size=UDim2.new(1/7,0,0,30), Position=UDim2.new(5/7,0,0,30), Text="Auto exec", TextSize=11}, settings)
 local mm2Tab = make("TextButton", {Size=UDim2.new(1/7,0,0,30), Position=UDim2.new(6/7,0,0,30), Text="MM2", TextSize=11}, settings)
 local function page()
-	return make("ScrollingFrame", {Size=UDim2.new(1,0,1,-60), Position=UDim2.new(0,0,0,60),
+	return make("ScrollingFrame", {Size=UDim2.new(1,0,1,-80), Position=UDim2.new(0,0,0,60), -- room at the bottom for the resize corner
 		AutomaticCanvasSize=Enum.AutomaticSize.Y, CanvasSize=UDim2.new(), ScrollBarThickness=8, ScrollBarImageTransparency=0, ScrollBarImageColor3=fg,
 		ScrollingDirection=Enum.ScrollingDirection.Y}, settings) -- the bar takes your menu colors (see paintMenu)
 end
 local keyPage, cmdPage, optPage, customPage, terrainPage, autoPage, mm2Page, side = page(), page(), page(), page(), page(), page(), page(), page()
 local openTerrain -- builds the Baseplate tab the first time you open it
 local terrainTool, terrainSaved, terrainLoading
-side.Size = UDim2.new(0,130,1,-60)
-cmdPage.Size, cmdPage.Position = UDim2.new(1,-130,1,-60), UDim2.new(0,130,0,60)
+side.Size = UDim2.new(0,130,1,-80)
+cmdPage.Size, cmdPage.Position = UDim2.new(1,-130,1,-80), UDim2.new(0,130,0,60)
 make("UIListLayout", {Padding=UDim.new(0,2), SortOrder=Enum.SortOrder.LayoutOrder}, side)
 local section, pick = "Menus and players", nil
 make("UIListLayout", {SortOrder=Enum.SortOrder.LayoutOrder}, cmdPage)
@@ -214,6 +210,13 @@ local keyButtons = {}
 local function row(parent, i, text)
 	return make("TextButton", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,10+(i-1)*42), Text=text}, parent)
 end
+-- A Reset button to the right of a control, which gets narrower to make room for it
+local function addReset(control, reset)
+	local size = control.Size - UDim2.fromOffset(62, 0)
+	control.Size = size
+	make("TextButton", {Size=UDim2.new(0,56,0,size.Y.Offset), Position=control.Position + UDim2.new(size.X.Scale,size.X.Offset+6,0,0),
+		Text="Reset", TextSize=13}, control.Parent).Activated:Connect(reset)
+end
 refreshKeys = function()
 	for action, b in pairs(keyButtons) do b.Text = action.." key: "..(keys[action] == NONE and "None" or keys[action].Name) end
 end
@@ -244,9 +247,150 @@ local function notify(msg)
 	task.delay(3, function() if status.Text == msg then status.Visible = false end end)
 end
 
+for _, action in ipairs(actions) do -- one keybind back to its default
+	addReset(keyButtons[action], function()
+		local key, old = defaults[action], keys[action]
+		rebinding = nil
+		if key ~= NONE and key ~= old then
+			if keys.Open == key and old == NONE then -- never leave Open unbound
+				refreshKeys()
+				return notify(key.Name.." opens the bar - change the Open key first")
+			end
+			for other, k in pairs(keys) do -- swap if already used
+				if k == key then keys[other] = old end
+			end
+		end
+		keys[action] = key
+		refreshKeys()
+		return nil
+	end)
+end
+
 ---------------- Options ----------------
 -- Click a row to step through its choices. The first choice is the default.
 local options = {} -- every choice row by label, for auto-save
+
+---------------- Resizing ----------------
+-- Every window has a small // corner at its bottom right: drag it to change the size. Sizes are saved.
+local Size: any = {windows = {}, live = {}} -- windows[id] = a scale, or {width, height} for the executor; live[id] = applies it to the open window
+;(function()
+	local T = Enum.UserInputType
+	local pull -- {input, start, move}
+	-- begin() runs when the corner is pressed and returns move(dx, dy), which gets how far you dragged since then
+	Size.grip = function(frame, begin, props)
+		local p = {Size=UDim2.fromOffset(20,16), Position=UDim2.new(1,-22,1,-18), Text="//", TextSize=10, AutoButtonColor=false, ZIndex=5}
+		for k, v in pairs(props or {}) do p[k] = v end
+		local grip = make("TextButton", p, frame)
+		grip.InputBegan:Connect(function(i)
+			if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+				pull = {input = i, start = i.Position, move = begin()}
+			end
+		end)
+		return grip
+	end
+	track(UIS.InputChanged:Connect(function(i)
+		if pull and (i == pull.input or (pull.input.UserInputType == T.MouseButton1 and i.UserInputType == T.MouseMovement)) then
+			local delta = i.Position - pull.start
+			pull.move(delta.X, delta.Y)
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if pull and (i == pull.input or i.UserInputType == pull.input.UserInputType) then pull = nil end
+	end))
+	local function room(frame) -- how big it can get before it leaves the screen
+		local screen, pos = gui.AbsoluteSize, frame.AbsolutePosition
+		return screen.X - pos.X, screen.Y - pos.Y
+	end
+
+	-- A command window: everything in it grows and shrinks together
+	local MIN, MAX = 0.6, 3
+	Size.window = function(id, frame, w, h)
+		local scale = Instance.new("UIScale")
+		scale.Parent = frame
+		local function apply()
+			local v = Size.windows[id]
+			scale.Scale = type(v) == "number" and math.clamp(v, MIN, MAX) or 1
+		end
+		apply()
+		if scale.Scale ~= 1 and frame.Position.X.Scale == 1 then -- opens against the right edge
+			frame.Position = UDim2.new(1, -w * scale.Scale - 12, 0, frame.Position.Y.Offset)
+		end
+		Size.live[id] = apply
+		Size.grip(frame, function()
+			local from = scale.Scale
+			local maxW, maxH = room(frame)
+			local most = math.max(MIN, math.min(MAX, maxW / w, maxH / h))
+			return function(dx, dy)
+				Size.windows[id] = math.clamp(from + (dx / w + dy / h) / 2, MIN, most)
+				apply()
+			end
+		end)
+	end
+	-- The executor: more room for text instead of bigger text
+	Size.free = function(id, frame, w, h, minW, minH)
+		local function apply()
+			local v = Size.windows[id]
+			local ok = type(v) == "table"
+			frame.Size = UDim2.fromOffset(ok and math.max(v[1], minW) or w, ok and math.max(v[2], minH) or h)
+		end
+		apply()
+		Size.live[id] = apply
+		return Size.grip(frame, function()
+			local from, maxW, maxH = frame.AbsoluteSize, room(frame)
+			return function(dx, dy)
+				Size.windows[id] = {math.floor(math.clamp(from.X + dx, minW, math.max(minW, maxW))), math.floor(math.clamp(from.Y + dy, minH, math.max(minH, maxH)))}
+				apply()
+			end
+		end)
+	end
+	options["Window sizes"] = {
+		get = function() return next(Size.windows) and Size.windows or nil end,
+		set = function(v)
+			Size.windows = {}
+			for id, x in pairs(type(v) == "table" and v or {}) do
+				if type(x) == "number" or (type(x) == "table" and tonumber(x[1]) and tonumber(x[2])) then Size.windows[id] = x end
+			end
+			for _, apply in pairs(Size.live) do apply() end
+		end,
+	}
+
+	-- The settings window: bigger shows more; narrower than usual shrinks everything so it still fits
+	local W, H, custom, center = 460, 400, nil, false -- custom: {width, height} once you change it; center: put it in the middle
+	local scale = Instance.new("UIScale")
+	scale.Parent = settings
+	local function fit()
+		local screen = gui.AbsoluteSize
+		if screen.X < 100 or screen.Y < 100 then return end -- not measured yet
+		if not custom then -- shrinks the whole window on a small screen (a phone) so all of it fits
+			scale.Scale, settings.Size = math.min(1, (screen.X - 20) / W, (screen.Y - 20) / H), UDim2.fromOffset(W, H)
+			if center then settings.Position, center = UDim2.new(0.5, -W * scale.Scale / 2, 0.5, -H * scale.Scale / 2), false end
+			return
+		end
+		local w, h = math.min(custom[1], screen.X - 20), math.min(custom[2], screen.Y - 20)
+		local s = math.min(1, w / W)
+		scale.Scale, settings.Size = s, UDim2.fromOffset(w / s, h / s)
+		if center then settings.Position, center = UDim2.new(0.5, -w / 2, 0.5, -h / 2), false end
+	end
+	fit()
+	track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit))
+	Size.grip(settings, function()
+		local from, maxW, maxH = settings.AbsoluteSize, room(settings)
+		return function(dx, dy)
+			custom = {math.floor(math.clamp(from.X + dx, 280, math.max(280, maxW))), math.floor(math.clamp(from.Y + dy, 200, math.max(200, maxH)))}
+			fit()
+		end
+	end)
+	options["Settings size"] = {
+		get = function() return custom end,
+		set = function(v)
+			local w, h = type(v) == "table" and tonumber(v[1]), type(v) == "table" and tonumber(v[2])
+			custom = w and h and {math.max(w, 280), math.max(h, 200)} or nil
+			center = true -- so all of it is on the screen
+			fit()
+		end,
+	}
+end)()
+
 local function option(parent, i, label, choices, apply)
 	local n = 1
 	local b = row(parent, i, label..": "..tostring(choices[1]))
@@ -256,12 +400,14 @@ local function option(parent, i, label, choices, apply)
 		apply(choices[n])
 	end
 	b.Activated:Connect(function() set(choices[n % #choices + 1]) end)
+	addReset(b, function() set(nil) end)
 	options[label] = {get = function() return choices[n] end, set = set}
 	return set
 end
 
 local look = {bg=BLACK, bg2=BLACK, text=WHITE, accent=WHITE, effect="None"} -- command bar colors
-local swatches = make("Frame", {Size=UDim2.new(1,-20,0,138), Position=UDim2.new(0,10,0,10),
+local swatches = make("Frame", {Size=UDim2.new(1,-20,0,138), Position=UDim2.new(0,10,0,52), -- under Disable notifications
+
 	BackgroundTransparency=1, BorderSizePixel=0}, customPage)
 local function isMenu(o) -- the bar, its message box, the theme buttons and the Baseplate tab have their own colors
 	return not (o == bar or o:IsDescendantOf(bar) or o == status or o:IsDescendantOf(status) or o:IsDescendantOf(swatches)
@@ -276,7 +422,7 @@ local function paintMenu()
 		if isMenu(o) then
 			if o:IsA("GuiObject") then
 				o.BackgroundColor3, o.BorderColor3 = bg, fg
-				if not o:IsA("Frame") and not o:IsA("ScrollingFrame") then o.TextColor3 = fg end
+				if not o:IsA("Frame") and not o:IsA("ScrollingFrame") and not o:IsA("ImageLabel") then o.TextColor3 = fg end
 				if o:IsA("ScrollingFrame") then o.ScrollBarImageColor3 = fg end -- so you can see there's more
 			elseif o:IsA("UIStroke") then
 				o.Color = fg
@@ -287,7 +433,10 @@ local function paintMenu()
 end
 option(optPage, 1, "Menu theme", {"Black","White","Match bar"}, function(v) menuTheme = v; paintMenu() end)
 option(optPage, 2, "Fly speed", {50,100,200,25}, function(v) flySpeed = v end)
-option(optPage, 3, "Notifications", {"On","Off"}, function(v) notifications = v == "On" end)
+option(optPage, 3, "Notifications", {"On","Off"}, function(v)
+	notifications = v == "On"
+	if options.Notifications.changed then options.Notifications.changed() end -- the same switch in Customize
+end)
 option(optPage, 4, "Menu corners", {8,12,16,20,0,4}, function(v)
 	for _, o in ipairs(gui:GetDescendants()) do
 		if o:IsA("UICorner") and isMenu(o) then o.CornerRadius = UDim.new(0,v) end
@@ -298,6 +447,7 @@ end)
 local setTheme, openBar, loadSettings, autoSaveLoop
 ;(function()
 	local barY, barW, barH, openStyle, tween = 0.02, 420, 40, "None", nil
+	local sizedW, sizedH, barGrip -- the size you dragged the bar to (nil: what Bar width / Bar height say)
 	local hint = input.PlaceholderText
 	local barStroke, gearStroke = bar:FindFirstChildOfClass("UIStroke"), gear:FindFirstChildOfClass("UIStroke")
 	local statusStroke = status:FindFirstChildOfClass("UIStroke")
@@ -335,6 +485,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		gradient.Color, gradient.Rotation = ColorSequence.new(look.bg, bg2), 0
 		input.TextColor3, input.PlaceholderColor3 = look.text, look.text:Lerp(look.bg, 0.45)
 		gear.TextColor3 = look.text
+		if barGrip then barGrip.TextColor3 = look.text end
 		barStroke.Color, gearStroke.Color, statusStroke.Color = look.accent, look.accent, look.accent
 		barStroke.Transparency = 0
 		status.BackgroundColor3, status.TextColor3 = look.bg, look.text
@@ -366,6 +517,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		for _, t in ipairs(themes) do
 			if t[1]:lower() == (name or ""):lower() then useTheme(t); return true end
 		end
+		return nil
 	end
 
 	make("UIGridLayout", {CellSize=UDim2.new(0.25,-6,0,30), CellPadding=UDim2.new(0,6,0,6),
@@ -379,14 +531,15 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		b.Activated:Connect(function() useTheme(t) end)
 	end
 
-	local line = 3.5 -- rows start under the theme buttons
+	local line = 4.5 -- rows start under the theme buttons
 	local function nextLine() line = line + 1; return line end
-	local function textRow(label, text, done)
+	local function textRow(label, text, done, reset)
 		local y = 10 + (nextLine()-1)*42
-		make("TextLabel", {Size=UDim2.new(0.5,-14,0,34), Position=UDim2.new(0,10,0,y), Text=label}, customPage)
-		local box = make("TextBox", {Size=UDim2.new(0.5,-14,0,34), Position=UDim2.new(0.5,4,0,y), Text=text,
+		make("TextLabel", {Size=UDim2.new(0.35,-14,0,34), Position=UDim2.new(0,10,0,y), Text=label}, customPage)
+		local box = make("TextBox", {Size=UDim2.new(0.65,-14,0,34), Position=UDim2.new(0.35,4,0,y), Text=text,
 			ClearTextOnFocus=false, ClipsDescendants=true}, customPage)
 		box.FocusLost:Connect(function() done(box.Text) end)
+		addReset(box, function() reset(box) end)
 		return box
 	end
 	local resets = {}
@@ -403,9 +556,13 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	end)
 	for _, c in ipairs({{"bg","Background"},{"bg2","Background 2"},{"text","Text color"},{"accent","Outline color"}}) do
 		local key = c[1]
+		local default = look[key]
 		boxes[key] = textRow(c[2], "", function(text)
 			local ok, color = pcall(Color3.fromHex, (text:gsub("%s", "")))
 			if ok and color then look[key] = color else notify("Use a hex color like #FF8800") end
+			paintBar()
+		end, function()
+			look[key] = default
 			paintBar()
 		end)
 	end
@@ -419,7 +576,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	choice("Text size", {16,20,24,12}, function(v) input.TextSize = v end)
 	choice("Text align", {"Left","Center","Right"}, function(v) input.TextXAlignment = Enum.TextXAlignment[v] end)
 	choice("See-through", {"0%","25%","50%","75%","100%"}, function(v)
-		bar.BackgroundTransparency = tonumber(v:match("%d+")) / 100
+		bar.BackgroundTransparency = (tonumber(v:match("%d+")) or 0) / 100
 	end)
 	choice("Outline size", {1,2,3,4,0}, function(v)
 		barStroke.Enabled, gearStroke.Enabled = v > 0, v > 0
@@ -431,10 +588,20 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	choice("Bar position", {"Top","Middle","Bottom"}, function(v)
 		barY = ({Bottom=0.75, Middle=0.45, Top=0.02})[v]; place()
 	end)
-	choice("Bar width", {420,560,300}, function(v) barW = v; place() end)
-	choice("Bar height", {40,50,60,32}, function(v) barH = v; place() end)
+	choice("Bar width", {420,560,300}, function(v) barW, sizedW = v, nil; place() end)
+	choice("Bar height", {40,50,60,32}, function(v) barH, sizedH = v, nil; place() end)
 	choice("Open animation", {"None","Slide","Grow"}, function(v) openStyle = v end)
-	local hintBox = textRow("Hint text", hint, function(text) input.PlaceholderText = text end)
+	local hintBox = textRow("Hint text", hint, function(text) input.PlaceholderText = text end,
+		function(box) input.PlaceholderText, box.Text = hint, hint end)
+	do -- the same switch as Notifications in Options, so they always agree
+		local mute = row(customPage, 1, "") -- at the very top
+		local both = options.Notifications
+		both.changed = function() mute.Text = "Disable notifications: "..(notifications and "Off" or "On") end
+		both.changed()
+		mute.Activated:Connect(function() both.set(notifications and "Off" or "On") end)
+		addReset(mute, function() both.set(nil) end)
+		table.insert(resets, both.set)
+	end
 	row(customPage, nextLine(), "Reset customization").Activated:Connect(function()
 		for _, set in ipairs(resets) do set(nil) end
 		input.PlaceholderText, hintBox.Text = hint, hint
@@ -449,6 +616,34 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	option(optPage, 5, "Auto-hide bar", {"5 seconds","10 seconds","3 seconds","Off"}, function(v)
 		hideAfter = tonumber(v:match("%d+")) -- nil when Off
 		active()
+	end)
+	barGrip = Size.grip(bar, function() -- drag the corner of the bar itself; it stays centered, so it grows on both sides
+		local w, h, screen = barW, barH, gui.AbsoluteSize
+		return function(dx, dy)
+			barW = math.floor(math.clamp(w + dx * 2, 200, math.max(200, screen.X - 20)))
+			barH = math.floor(math.clamp(h + dy, 28, 120))
+			sizedW, sizedH = barW, barH
+			place()
+			active()
+		end
+	end, {Name="BarGrip", Text="", Size=UDim2.fromOffset(12,12), Position=UDim2.new(1,-12,1,-12), BackgroundTransparency=1, BorderSizePixel=0}) -- invisible
+	options["Bar size"] = {
+		get = function() return (sizedW or sizedH) and {sizedW or barW, sizedH or barH} or nil end,
+		set = function(v)
+			if type(v) == "table" and tonumber(v[1]) and tonumber(v[2]) then
+				local screen = gui.AbsoluteSize.X
+				local most = screen > 100 and math.max(200, screen - 20) or math.huge -- the screen may not be measured yet
+				barW, barH = math.clamp(tonumber(v[1]) or 420, 200, most), math.clamp(tonumber(v[2]) or 40, 28, 120)
+				sizedW, sizedH = barW, barH
+				place()
+			else
+				for _, label in ipairs({"Bar width","Bar height"}) do options[label].set(options[label].get()) end
+			end
+		end,
+	}
+	row(optPage, 15, "Reset all sizes").Activated:Connect(function()
+		for _, label in ipairs({"Window sizes","Settings size","Bar size"}) do options[label].set(nil) end
+		notify("Sizes reset")
 	end)
 	row(optPage, 14, "Reset options").Activated:Connect(function()
 		for _, label in ipairs({"Menu theme","Fly speed","Notifications","Menu corners","Auto-hide bar","Anti-fling","ESP chams","ESP outline","ESP names","ESP health","ESP transparent","ESP team colors","Command windows"}) do options[label].set(nil) end
@@ -485,6 +680,8 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 			local value = data.options and data.options[label]
 			if value ~= nil then o.set(value) end
 		end
+		local barSize = data.options and data.options["Bar size"]
+		if barSize then options["Bar size"].set(barSize) end -- last, because Bar width and Bar height undo it
 		if type(data.hint) == "string" then input.PlaceholderText, hintBox.Text = data.hint, data.hint end
 		for _, action in ipairs(actions) do
 			local good, key = pcall(function() return K[data.keys[action]] end)
@@ -503,6 +700,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 			if not (sent and ok) then return problem("Not saving: see Output (F9)", sent and result or ok) end
 			if not saved and result then applySettings(result) end
 			remote = found
+			return nil
 		end)
 	end
 	autoSaveLoop = function() -- checks once a second and only writes when something changed
@@ -525,10 +723,10 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	end
 
 	-- Executor auto-save: CommandBarSettings.json in the executor's workspace folder
-	if type(writefile) == "function" and type(readfile) == "function" then
+	if type(exec.writefile) == "function" and type(exec.readfile) == "function" then
 		local SAVE_FILE = "CommandBarSettings.json"
 		loadSettings = function()
-			local ok, json = pcall(readfile, SAVE_FILE) -- fails the first time, no file yet
+			local ok, json = pcall(exec.readfile, SAVE_FILE) -- fails the first time, no file yet
 			if ok and type(json) == "string" then applySettings(json) end
 		end
 		autoSaveLoop = function()
@@ -536,7 +734,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 			while gui.Parent do
 				local json = snapshot()
 				if json ~= last then
-					local ok, err = pcall(writefile, SAVE_FILE, json)
+					local ok, err = pcall(exec.writefile, SAVE_FILE, json)
 					if ok then
 						last, warned = json, false
 					elseif not warned then
@@ -605,6 +803,7 @@ local function tpTo(p)
 		char():PivotTo(target.CFrame * CFrame.new(0,0,3))
 		return true
 	end
+	return nil
 end
 
 local flyNoclip = false -- noclip was turned on by ;sfly, so it goes off with it
@@ -647,7 +846,8 @@ local function setFly(on, style)
 				fly.animate, fly.animateWas = animate, animate.Disabled
 				animate.Disabled = true
 			end
-			for _, track in ipairs(h:GetPlayingAnimationTracks()) do track:Stop() end
+			local animator = h:FindFirstChildOfClass("Animator")
+			for _, track in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do track:Stop() end
 			if not noclip then setNoclip(true); flyNoclip = true end
 		end
 	elseif h then
@@ -666,7 +866,10 @@ local function supermanPose(forward)
 	if fly.animation then fly.animation:Destroy() end
 	fly.animation = Instance.new("Animation")
 	fly.animation.AnimationId = forward and "rbxassetid://10714177846" or "rbxassetid://10714347256"
-	local ok, track = pcall(function() return hum():LoadAnimation(fly.animation) end)
+	local ok, track = pcall(function()
+		local animator = hum():FindFirstChildOfClass("Animator") or make("Animator", {}, hum())
+		return animator:LoadAnimation(fly.animation)
+	end)
 	if ok and track then -- one frozen frame of the animation is the pose
 		fly.track = track
 		track:Play(0.1, 1, 0)
@@ -679,7 +882,7 @@ local function flyStep(dt)
 	h.PlatformStand = true
 	local superman, cf = fly.style == "superman", camera.CFrame
 	local forward, side, up = 0, 0, 0
-	if not (typing or UIS:GetFocusedTextBox()) then
+	if not isTyping() then
 		local function down(k) return UIS:IsKeyDown(K[k]) and 1 or 0 end
 		forward, side = down("W") - down("S"), down("D") - down("A")
 		up = down("Space") - down("LeftControl")
@@ -695,7 +898,7 @@ local function flyStep(dt)
 	if dir.Magnitude > 0.05 then
 		local boostKey = keys["Fly boost"]
 		fly.boosting = (superman and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))
-			or (boostKey ~= NONE and not (typing or UIS:GetFocusedTextBox()) and UIS:IsKeyDown(boostKey))
+			or (boostKey ~= NONE and fly.windowOpen and not isTyping() and UIS:IsKeyDown(boostKey)) -- the key only boosts while the fly window is open
 		want = dir.Unit * math.min(dir.Magnitude, 1) * flySpeed * (fly.boosting and fly.boost or 1)
 	else
 		fly.boosting = false -- a boost only counts while you move
@@ -713,6 +916,7 @@ local function flyStep(dt)
 		if flat.Magnitude > 0.01 then fly.facing = CFrame.lookAt(Vector3.zero, flat) end
 	end
 	fly.gyro.CFrame = fly.facing
+	return nil
 end
 
 local function unspin()
@@ -838,6 +1042,13 @@ local floorControl = {
 	end,
 	off = clearFloor,
 	top = function() return floorTop end,
+		-- moves the floor to a height (drop uses it); the floor keeps following you from there
+		setTop = function(top)
+			if #floorTiles == 0 then return end
+			floorTop = top
+			floorX, floorZ = nil, nil -- so moveFloor places the tiles again
+			moveFloor()
+		end,
 	color = function(color)
 		floorColor = color
 		for _, tile in ipairs(floorTiles) do tile.Color = color end
@@ -913,6 +1124,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	local RMIN          = 256
 	local RMAX          = isTouch and 2000 or 4000  -- slider limits (studs)
 	local DEFAULT_RANGE = isTouch and 800 or 1500
+	local DEFAULT_DROP  = 2.2
 
 	-- ============================================================
 	-- MATERIALS (all are real terrain materials, so FillBlock works)
@@ -940,14 +1152,14 @@ local function loadTerrain(page, saved, floor, onUnload)
 	-- ============================================================
 
 	local unloaded = false
-	local state = {
+	local state: any = {
 		material = Enum.Material.Grass,
 		label = "Grass",
 		range = DEFAULT_RANGE,
 		active = false,        -- true while ground is being generated
 		cleared = false,       -- true after switching OFF
 		decor = false,          -- optional fine grass pieces (off by default)
-		drop = 2.2,            -- default drop in studs; editable in GUI
+		drop = DEFAULT_DROP,   -- default drop in studs; editable in GUI
 		chopIdx = 1,           -- CHOPS[1] = flat ground
 		floorY = 0,            -- height of the floor you stand on
 		topY = 0,              -- height of the level ground top (bumps dip below this)
@@ -1033,7 +1245,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	readTheme()
 
 	local function make(class, props, parent)
-		local o = Instance.new(class)
+		local o: any = Instance.new(class)
 		for k, v in pairs(props) do o[k] = v end
 		o.Parent = parent
 		return o
@@ -1046,17 +1258,13 @@ local function loadTerrain(page, saved, floor, onUnload)
 	end
 
 	-- Sizes; the page is as wide as the settings window and scrolls
-	local W   = 460
 	local P   = 10
-	local TH  = isTouch and 42 or 36
-	local TW  = W - P * 2
 	local HIT = isTouch and 34 or 22
 	local KS  = isTouch and 24 or 16
 	local BH  = isTouch and 38 or 28
 	local GAP = isTouch and 6 or 5
 	local AH  = isTouch and 40 or 32
 	local FS  = isTouch and 12 or 11
-	local CB  = isTouch and 32 or 24
 
 	-- Top to bottom: ON/OFF and status, range, the Terrain / Color buttons, then the chosen page
 	local rangeY = 46
@@ -1130,9 +1338,20 @@ local function loadTerrain(page, saved, floor, onUnload)
 		TextXAlignment = Enum.TextXAlignment.Right,
 	}, content)
 
+	local function resetButton(parent, position, size) -- a small Reset next to a control
+		local b = make("TextButton", {
+			Size = size, Position = position, BackgroundColor3 = C.btn, BorderSizePixel = 0,
+			Text = "Reset", TextColor3 = C.text, Font = Enum.Font.GothamBold, TextSize = 11,
+		}, parent)
+		round(b, 5)
+		outline(b, C.border)
+		return b
+	end
+	local rangeReset = resetButton(content, UDim2.new(1, -P - 112, 0, rangeY - 3), UDim2.fromOffset(46, 18))
+
 	-- Tall invisible hit area so a finger can grab the slider easily
 	local sliderHit = make("Frame", {
-		Size = UDim2.new(0, TW, 0, HIT),
+		Size = UDim2.new(1, -P * 2, 0, HIT),
 		Position = UDim2.new(0, P, 0, hitY),
 		BackgroundTransparency = 1,
 		Active = true,
@@ -1202,14 +1421,16 @@ local function loadTerrain(page, saved, floor, onUnload)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, terrainPage)
 
-	local BW = (TW - 6) / 2
+	local matReset = resetButton(terrainPage, UDim2.new(1, -P - 46, 0, matLabelY - 3), UDim2.fromOffset(46, 18))
+
+	local RW = 46 -- width of the Reset buttons beside Blades, Drop and Chop
 	local matBtns = {}
 	for i, m in ipairs(MATS) do
 		local col = (i - 1) % 2
 		local row = math.floor((i - 1) / 2)
 		local b = make("TextButton", {
-			Size = UDim2.new(0, BW, 0, BH),
-			Position = UDim2.new(0, P + col * (BW + 6), 0, BY + row * (BH + GAP)),
+			Size = UDim2.new(0.5, -P - 3, 0, BH),
+			Position = UDim2.new(col * 0.5, col == 0 and P or 3, 0, BY + row * (BH + GAP)),
 			BackgroundColor3 = C.btn,
 			BorderSizePixel = 0,
 			Text = m.label,
@@ -1223,7 +1444,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	end
 
 	local refreshBtn = make("TextButton", {
-		Size = UDim2.new(0, BW, 0, AH),
+		Size = UDim2.new(0.5, -P - 3, 0, AH),
 		Position = UDim2.new(0, P, 0, applyY),
 		BackgroundColor3 = C.accent,
 		BorderSizePixel = 0,
@@ -1235,8 +1456,8 @@ local function loadTerrain(page, saved, floor, onUnload)
 	round(refreshBtn, 7)
 
 	local decorBtn = make("TextButton", {
-		Size = UDim2.new(0, BW, 0, AH),
-		Position = UDim2.new(0, P + BW + 6, 0, applyY),
+		Size = UDim2.new(0.5, -P - 9 - RW, 0, AH),
+		Position = UDim2.new(0.5, 3, 0, applyY),
 		BackgroundColor3 = C.btn,
 		BorderSizePixel = 0,
 		Text = "",
@@ -1246,17 +1467,18 @@ local function loadTerrain(page, saved, floor, onUnload)
 	}, terrainPage)
 	round(decorBtn, 7)
 	outline(decorBtn, C.border)
+	local decorReset = resetButton(terrainPage, UDim2.new(1, -P - RW, 0, applyY), UDim2.fromOffset(RW, AH))
 
 	-- Drop label stays outside the numeric input box.
 	local dropPanel = make("Frame", {
-	    Size = UDim2.new(0, BW, 0, AH),
+	    Size = UDim2.new(0.5, -P - 3, 0, AH),
 	    Position = UDim2.new(0, P, 0, row2Y),
 	    BackgroundColor3 = C.btn, BorderSizePixel = 0,
 	}, terrainPage)
 	round(dropPanel, 7)
 	outline(dropPanel, C.border)
 	make("TextLabel", {
-	    Size = UDim2.new(0.46, -4, 1, 0),
+	    Size = UDim2.new(0.25, -4, 1, 0),
 	    Position = UDim2.fromOffset(6, 0),
 	    BackgroundTransparency = 1,
 	    Text = "Drop", TextColor3 = C.text,
@@ -1264,8 +1486,8 @@ local function loadTerrain(page, saved, floor, onUnload)
 	    TextXAlignment = Enum.TextXAlignment.Left,
 	}, dropPanel)
 	local dropBox = make("TextBox", {
-	    Size = UDim2.new(0.54, -8, 1, -8),
-	    Position = UDim2.new(0.46, 2, 0, 4),
+	    Size = UDim2.new(0.75, -RW - 12, 1, -8),
+	    Position = UDim2.new(0.25, 2, 0, 4),
 	    BackgroundColor3 = C.track, BorderSizePixel = 0,
 	    Text = tostring(state.drop), TextColor3 = C.text,
 	    Font = Enum.Font.GothamBold, TextSize = FS + 1,
@@ -1273,10 +1495,11 @@ local function loadTerrain(page, saved, floor, onUnload)
 	    TextEditable = true, TextXAlignment = Enum.TextXAlignment.Left,
 	}, dropPanel)
 	round(dropBox, 5)
+	local dropReset = resetButton(dropPanel, UDim2.new(1, -RW - 4, 0, 4), UDim2.new(0, RW, 1, -8))
 
 	local chopBtn = make("TextButton", {
-		Size = UDim2.new(0, BW, 0, AH),
-		Position = UDim2.new(0, P + BW + 6, 0, row2Y),
+		Size = UDim2.new(0.5, -P - 9 - RW, 0, AH),
+		Position = UDim2.new(0.5, 3, 0, row2Y),
 		BackgroundColor3 = C.btn,
 		BorderSizePixel = 0,
 		Text = "",
@@ -1286,9 +1509,10 @@ local function loadTerrain(page, saved, floor, onUnload)
 	}, terrainPage)
 	round(chopBtn, 7)
 	outline(chopBtn, C.border)
+	local chopReset = resetButton(terrainPage, UDim2.new(1, -P - RW, 0, row2Y), UDim2.fromOffset(RW, AH))
 
 	local statusLbl = make("TextLabel", {
-		Size = UDim2.new(0, TW - 90, 0, 32),
+		Size = UDim2.new(1, -P * 2 - 90, 0, 32),
 		Position = UDim2.new(0, P + 90, 0, 8),
 		BackgroundTransparency = 1,
 		Text = "Starting...",
@@ -1470,7 +1694,9 @@ local function loadTerrain(page, saved, floor, onUnload)
 	 local saveBtn = tool(colorScroll,"Save to slot 1",UDim2.fromOffset(P,466),UDim2.new(1,-2*P,0,30))
 	 local resetBtn = tool(card,"Reset",UDim2.new(1,-76,0,4),UDim2.fromOffset(66,21))
 	 local randomBtn = tool(colorScroll,"Random Color",UDim2.fromOffset(P,504),UDim2.new(.5,-P-3,0,30))
-	 local speedBtn = tool(colorScroll,"Rainbow: 8s/cycle",UDim2.new(.5,3,0,504),UDim2.new(.5,-P-3,0,30))
+	 local speedBtn = tool(colorScroll,"Rainbow: 8s/cycle",UDim2.new(.5,3,0,504),UDim2.new(.5,-P-3-52,0,30))
+	 local speedReset = resetButton(colorScroll,UDim2.new(1,-P-46,0,504),UDim2.fromOffset(46,30))
+	 local slotsReset = resetButton(savedPanel,UDim2.new(1,-51,0,3),UDim2.fromOffset(46,17))
 	 local speeds, speedIndex = {2,4,8,16,32}, 3
 	 local phase = 0
 	 local random = Random.new()
@@ -1538,6 +1764,16 @@ local function loadTerrain(page, saved, floor, onUnload)
 	  speedIndex = speedIndex%#speeds+1
 	  speedBtn.Text = "Rainbow: " .. speeds[speedIndex] .. "s/cycle"
 	 end))
+	 track(speedReset.Activated:Connect(function()
+	  speedIndex = 3
+	  speedBtn.Text = "Rainbow: " .. speeds[speedIndex] .. "s/cycle"
+	 end))
+	 track(slotsReset.Activated:Connect(function()
+	  table.clear(slotColors)
+	  nextSlot = 1
+	  saveBtn.Text = "Save to slot 1"
+	  for _,b in ipairs(slots) do b.BackgroundColor3, b.TextColor3 = C.btn, C.text end
+	 end))
 	 local drag, touch
 	 local function update(input)
 	  local box=drag
@@ -1591,7 +1827,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	 end))
 	 track(targetBtn.Activated:Connect(function()
 	  rainbow=false; rb.Text="Rainbow: OFF"; rb.BackgroundColor3=C.btn
-	  if state.material == Enum.Material.Grass then setStatus("Grass always uses its own color", C.sub) return end
+	  if state.material == Enum.Material.Grass then setStatus("Grass always uses its own color", C.sub); return end
 	  colorTarget = colorTarget == "Baseplates" and "Grass" or "Baseplates"
 	  if target() == "Grass" then
 	   restorePlateColors()
@@ -1616,7 +1852,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	  if not rainbow or not state.active or state.material == nil or (target()=="Grass" and state.material~=Enum.Material.Grass) then return end
 	  phase=(phase+dt/speeds[speedIndex])%1
 	  elapsed=elapsed+dt
-	  if elapsed<0.1 then return end
+	  if elapsed<0.25 then return end -- every grass blade and plate gets recoloured on each step, so 4 times a second, not 10
 	  elapsed=0
 	  local color=Color3.fromHSV(phase,0.85,1)
 	  applyPickerColor(color)
@@ -1645,7 +1881,13 @@ local function loadTerrain(page, saved, floor, onUnload)
 		local s = p.Size
 		if s.Y > 50 then return false end
 		if math.abs(p.CFrame.UpVector.Y) < 0.9 then return false end
-		return (s.X > 100 and s.Z > 100) or nameLooksLikeFloor(p.Name)
+		if (s.X > 100 and s.Z > 100) or nameLooksLikeFloor(p.Name) then return true end
+		-- a smaller piece counts too when its top is at the baseplate's height, so the whole baseplate drops together
+		local g = state.groundTop0
+		if not g or s.X < 16 or s.Z < 16 then return false end
+		local cf = originalPlateCFrames[p] or p.CFrame
+		local half = (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z) / 2
+		return math.abs(cf.Position.Y + half - g) <= 0.25
 	end
 
 	-- Always move from the saved original transform, never from the last drop.
@@ -1654,7 +1896,8 @@ local function loadTerrain(page, saved, floor, onUnload)
 	    if originalPlateCFrames[p] == nil then
 	        originalPlateCFrames[p] = p.CFrame
 	    end
-	    local target = originalPlateCFrames[p] - Vector3.new(0, state.drop, 0)
+	    -- With the grass floor on, the plate sits 0.2 lower, under the grass, so the two tops never share a height (no flicker)
+	    local target = originalPlateCFrames[p] - Vector3.new(0, state.drop + (usesFloor() and 0.2 or 0), 0)
 	    if p.CFrame ~= target then p.CFrame = target end
 	end
 
@@ -1711,12 +1954,28 @@ local function loadTerrain(page, saved, floor, onUnload)
 		return n
 	end
 
-	local function scan()
+	local function scanPlates() -- one pass over the map: every piece that counts as baseplate
 		for _, d in ipairs(workspace:GetDescendants()) do
 			if isBaseplate(d) then
 	            plates[d] = true
 	            if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
 	        end
+		end
+	end
+
+	-- The biggest baseplate sets the height; then every smaller piece at that same height counts too
+	local function scan()
+		state.groundTop0 = nil
+		scanPlates()
+		local best, bestArea = nil, -1
+		for p in pairs(plates) do
+			if p.Parent and p.Size.X * p.Size.Z > bestArea then best, bestArea = p, p.Size.X * p.Size.Z end
+		end
+		if best then
+			local cf = originalPlateCFrames[best] or best.CFrame
+			local s = best.Size
+			state.groundTop0 = cf.Position.Y + (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z) / 2
+			scanPlates()
 		end
 	end
 
@@ -1742,10 +2001,12 @@ local function loadTerrain(page, saved, floor, onUnload)
 	        local halfHeight = (math.abs(original.RightVector.Y) * size.X
 	            + math.abs(original.UpVector.Y) * size.Y
 	            + math.abs(original.LookVector.Y) * size.Z) / 2
+	        state.groundTop0 = original.Position.Y + halfHeight -- the baseplate's own top, before any drop
 	        state.floorY = original.Position.Y + halfHeight - state.drop
 	        state.topY = state.floorY
 		else
 			state.floorY = -state.drop
+			state.groundTop0 = nil
 			state.topY = state.floorY
 		end
 	end
@@ -2006,6 +2267,57 @@ local function loadTerrain(page, saved, floor, onUnload)
 		end
 	end
 
+	-- Terrain snaps to a 4-stud grid, so the other materials do not come out exactly at the height that was asked for.
+	-- This builds a small test piece of terrain far away, measures its real height, then restores what was there.
+	local surfaceOffsets, probes, levelRevision = {}, 0, 0
+	local function measureSurface(top)
+		probes += 1
+		local x, z = 20032 + (probes % 8) * 256, 20032 -- on the same grid as the chunks
+		local backup, height
+		local ok, err = pcall(function()
+			backup = snapshot({ x = x, z = z })
+			terrain:FillBlock(CFrame.new(x, top - FILL_DEPTH / 2, z), Vector3.new(CHUNK, FILL_DEPTH, CHUNK), Enum.Material.Concrete)
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Include
+			params.FilterDescendantsInstances = { terrain }
+			params.IgnoreWater = true
+			for _ = 1, 20 do
+				local hit = workspace:Raycast(Vector3.new(x + 2, top + 7, z + 2), Vector3.new(0, -20, 0), params)
+				if hit then
+					height = hit.Position.Y
+					break
+				end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+		if backup then pcall(restoreChunk, { backup = backup }) end
+		if not ok then warn("[TerrainGUI] " .. tostring(err)) end
+		return height and height - top
+	end
+
+	-- Puts the grass floor level with the other materials. Call it right after computeGround().
+	local function levelGrass()
+		applyAllPlateDrops()
+		levelRevision += 1
+		local revision, top = levelRevision, state.topY
+		local function place(offset)
+			if state.hadPlate then offset = math.max(offset, 0) end -- never below the baseplate
+			floor.setTop(top + offset)
+			state.topY = floor.top()
+			dirty, planTimer = true, 1 -- the grass blades move with the floor
+		end
+		local key = math.floor(top % 4 * 100 + 0.5) -- the grid repeats every 4 studs, so each height is measured once
+		place(surfaceOffsets[key] or 0)
+		if surfaceOffsets[key] then return end
+		task.spawn(function()
+			local offset = measureSurface(top)
+			if not offset then return end
+			surfaceOffsets[key] = offset
+			if unloaded or revision ~= levelRevision or not (state.active and usesFloor() and floor.isOn()) then return end
+			place(offset)
+		end)
+	end
+
 	local dropPending = false
 	local function beginBuild(label, wipe)
 	    dropPending = false
@@ -2033,8 +2345,10 @@ local function loadTerrain(page, saved, floor, onUnload)
 				setStatus("Character not ready", C.bad)
 				return
 			end
-			state.topY = floor.top()
-			dirty, planTimer = true, 1 -- for the blades
+			-- the floor sits at the same height as the other materials, also in a map without a baseplate
+			pcall(scan) -- ;infbaseplate turns this on without scanning first, so find the baseplates now
+			computeGround()
+			levelGrass()
 			setStatus(ok and "Grass: infinite baseplate on" or "Could not restore the ground", ok and C.good or C.bad)
 			return
 		end
@@ -2083,7 +2397,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	end
 
 	local function refreshAll(label)
-		floor.off() -- Refresh puts the grass floor at your feet again
+		floor.off() -- Refresh builds the grass floor again
 		pcall(scan)
 		computeGround()
 		beginBuild(label, true)
@@ -2178,6 +2492,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 	for i = 1, #MATS do
 		track(matBtns[i].Activated:Connect(function() pick(i) end))
 	end
+	track(matReset.Activated:Connect(function() if selectedIdx ~= 1 then pick(1) end end))
 
 	track(refreshBtn.Activated:Connect(function()
 		if not state.active then
@@ -2193,14 +2508,17 @@ local function loadTerrain(page, saved, floor, onUnload)
 		decorBtn.Text = "Blades: " .. (state.decor and "On" or "Off")
 	end
 	refreshDecorText()
-	track(decorBtn.Activated:Connect(function()
-		state.decor = not state.decor
+	local function setDecor(on)
+		if on == state.decor then return end
+		state.decor = on
 		refreshDecorText()
 		if state.active then
 			dirty = true
 			planTimer = 1   -- add or remove the grass pieces right away
 		end
-	end))
+	end
+	track(decorBtn.Activated:Connect(function() setDecor(not state.decor) end))
+	track(decorReset.Activated:Connect(function() setDecor(false) end))
 
 	-- Drop: move the floor immediately; rebuild terrain after typing settles.
 	local filteringDrop = false
@@ -2209,7 +2527,13 @@ local function loadTerrain(page, saved, floor, onUnload)
 	    value = math.clamp(value, 0, MAX_DROP)
 	    if value == state.drop then return end
 	    state.drop = value
-	    if usesFloor() then return end -- the grass floor has no drop; used when you switch material
+	    if usesFloor() then
+	        -- the grass floor drops with the baseplate, like the other materials, and keeps following you
+	        pcall(scan) -- pick up every baseplate piece in the map, so all of them drop by the same amount
+	        computeGround()
+	        if state.active and floor.isOn() then levelGrass() end
+	        return
+	    end
 	    computeGround()
 	    dropRevision += 1
 	    local revision = dropRevision
@@ -2254,15 +2578,17 @@ local function loadTerrain(page, saved, floor, onUnload)
 	    lastValidDropText = text
 	    updateDrop(value)
 	end))
+	track(dropReset.Activated:Connect(function() dropBox.Text = tostring(DEFAULT_DROP) end)) -- the change above applies it
 
 	-- Chop: how bumpy the grass is
 	local function refreshChopText()
 		chopBtn.Text = "Chop: " .. CHOPS[state.chopIdx].name
 	end
 	refreshChopText()
-	track(chopBtn.Activated:Connect(function()
+	local function setChop(idx)
+		if idx == state.chopIdx then return end
 		local wasFloor = usesFloor()
-		state.chopIdx = state.chopIdx % #CHOPS + 1
+		state.chopIdx = idx
 		refreshChopText()
 		if state.active and wasFloor ~= usesFloor() then -- between the flat floor and bumpy terrain
 			if wasFloor then refreshAll(state.label) else beginBuild(state.label, true) end
@@ -2274,7 +2600,9 @@ local function loadTerrain(page, saved, floor, onUnload)
 			planTimer = 1
 			setStatus(state.label .. ": reshaping...", C.warn)
 		end
-	end))
+	end
+	track(chopBtn.Activated:Connect(function() setChop(state.chopIdx % #CHOPS + 1) end))
+	track(chopReset.Activated:Connect(function() setChop(1) end))
 
 	-- ============================================================
 	-- SLIDER + WINDOW DRAG + COLLAPSE (mouse and touch)
@@ -2290,6 +2618,7 @@ local function loadTerrain(page, saved, floor, onUnload)
 		dirty = true
 	end
 	setSlider((state.range - RMIN) / (RMAX - RMIN))
+	track(rangeReset.Activated:Connect(function() setSlider((DEFAULT_RANGE - RMIN) / (RMAX - RMIN)) end))
 
 	local function isPress(i)
 		return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
@@ -2339,15 +2668,26 @@ local function loadTerrain(page, saved, floor, onUnload)
 	-- ============================================================
 
 	track(workspace.DescendantAdded:Connect(timed("Baseplate tab (watching for floors)", function(d)
-		if not d:IsA("BasePart") then return end
+		-- Off: remember nothing. A streaming map adds thousands of parts, and every big one would otherwise stay in memory for good.
+		if not state.active or not d:IsA("BasePart") then return end
 		local s = d.Size
-		if not (s.X > 100 or s.Z > 100 or nameLooksLikeFloor(d.Name)) then return end
+		if not (s.X >= 16 and s.Z >= 16 or s.X > 100 or s.Z > 100 or nameLooksLikeFloor(d.Name)) then return end
 		task.delay(0.3, function()
-			if unloaded or plates[d] or not d.Parent then return end
+			if unloaded or not state.active or plates[d] or not d.Parent then return end
 			if not isBaseplate(d) then return end
 			plates[d] = true
 	        if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
-			if state.cleared or not state.active or usesFloor() then return end
+			if state.cleared or not state.active then return end
+			if usesFloor() then -- grass floor: a baseplate that loads later drops with the rest, so it matches the grass
+				if not state.hadPlate then -- the game's real baseplate just loaded, so move the grass to its height
+					pcall(scan)
+					computeGround()
+					levelGrass()
+				else
+					applyPlateDrop(d)
+				end
+				return
+			end
 			if not state.hadPlate then
 				-- the game's real baseplate just loaded, so rebuild at its height
 				computeGround()
@@ -2498,7 +2838,7 @@ end)()
 
 ---------------- Head sit ----------------
 -- This is the HeadSit script itself, without its window
-local HeadSit, sitState = {}, nil
+local HeadSit: any, sitState: any = {}, nil
 function HeadSit.setStatus(msg) notify(msg) end
 ;(function()
 	local function getGlobal(name)
@@ -2769,12 +3109,37 @@ function HeadSit.setStatus(msg) notify(msg) end
 
 	-- Start / Stop
 
-	local function startHiddenPath(target)
-		local myRoot = getRoot(player.Character)
-		local targetHead = getHead(target.Character)
-		if not myRoot or not targetHead then return false end
-
-		sitState.conn = RunService.PreSimulation:Connect(timed("Head sit (keeping you on)", function()
+	-- What HE sees: your position is worked out from where he was a moment ago, and then takes time to reach him, so you
+	-- trail behind. So you are placed ahead of him, where he will be by the time it arrives.
+	-- HeadSit.lead (;hslead): nil = automatic, a number = that many seconds, "sync" = the hidden property below instead
+	local function setSync(myRoot, part) -- sends your position relative to his body. Roblox can accept this and still ignore it,
+		-- and nothing here can tell, so it is only used when asked for (;hslead sync)
+		if not sethiddenproperty then return false end
+		local old = pcall(sethiddenproperty, myRoot, "PhysicsRepRootPart", part)
+		local new = pcall(sethiddenproperty, myRoot, "PhysicsRepRootRef", part) -- added by Roblox in September 2026
+		return old or new
+	end
+	HeadSit.leadTime = function()
+		if type(HeadSit.lead) == "number" then return HeadSit.lead end
+		-- kept small on purpose: too much throws you out in front of him, which looks worse than trailing a little
+		return math.clamp(player:GetNetworkPing() * 2 + 0.03, 0.05, 0.2)
+	end
+	-- The lead is only for the others: on your own screen you always sit right on his head.
+	--   just before the picture is drawn: on his head
+	--   before and after physics (Roblox sends your position after that): on his head plus the lead
+	local function startFollowing(target)
+		if not getRoot(player.Character) or not getHead(target.Character) then return false end
+		local ahead = Vector3.zero -- how far in front of him, smoothed so it doesn't shake
+		local lastPos, speed = nil, 0 -- how fast he really gets around
+		local function put(offset)
+			if not sitState.active or sitState.respawning then return end
+			local mr, th = getRoot(player.Character), getHead(target.Character)
+			if not (mr and th) then return end -- target respawning; we re-sit when they're back
+			mr.CFrame = th.CFrame * HeadSit.place(th) + offset
+			mr.AssemblyLinearVelocity = Vector3.zero -- a speed of your own would carry you even further forward
+			mr.AssemblyAngularVelocity = Vector3.zero
+		end
+		sitState.conn = RunService.PreSimulation:Connect(timed("Head sit (keeping you on)", function(dt)
 			if not sitState.active or sitState.respawning then return end
 			local mr = getRoot(player.Character)
 			local th = getHead(target.Character)
@@ -2782,15 +3147,35 @@ function HeadSit.setStatus(msg) notify(msg) end
 				HeadSit.stop()
 				return
 			end
-			if not th then return end   -- target respawning; we re-sit when they're back
+			if not th then return end
+			dt = math.max(dt or 1 / 60, 0.001)
 
-			if sethiddenproperty then
-				pcall(sethiddenproperty, mr, "PhysicsRepRootPart", th)
+			local synced = false
+			if HeadSit.lead == "sync" then
+				synced = setSync(mr, getRoot(target.Character) or th)
+			elseif sitState.synced then
+				setSync(mr, nil)
 			end
+			sitState.synced = synced
 
-			mr.CFrame = th.CFrame * HeadSit.place(th)
-			mr.AssemblyLinearVelocity = Vector3.zero
-			mr.AssemblyAngularVelocity = Vector3.zero
+			local pos = th.CFrame.Position
+			if lastPos then
+				local moved = Vector3.new(pos.X - lastPos.X, 0, pos.Z - lastPos.Z).Magnitude / dt
+				speed = speed + (math.min(moved, 200) - speed) * (1 - math.exp(-dt * 15))
+			end
+			lastPos = pos
+			local velocity = Vector3.zero
+			if not synced and speed > 1 then -- standing still: no lead at all, whatever his velocity claims
+				local v = th.AssemblyLinearVelocity
+				velocity = Vector3.new(v.X, 0, v.Z) -- not up and down, or jumps would throw you around
+				local most = speed * 1.5
+				if velocity.Magnitude > most then velocity = velocity.Unit * most end
+			end
+			local want = velocity * HeadSit.leadTime()
+			local most = HeadSit.lead and 8 or 3 -- studs; never far in front, however fast he goes
+			if want.Magnitude > most then want = want.Unit * most end
+			ahead = ahead:Lerp(want, 1 - math.exp(-dt * 20))
+			put(ahead)
 
 			local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 			if hum then
@@ -2799,6 +3184,11 @@ function HeadSit.setStatus(msg) notify(msg) end
 				if hum.PlatformStand ~= false then hum.PlatformStand = false end
 			end
 		end))
+		sitState.sendConn = RunService.Heartbeat:Connect(timed("Head sit (what others see)", function() put(ahead) end))
+		RunService:BindToRenderStep("CommandBarHeadSit", Enum.RenderPriority.Camera.Value - 1, timed("Head sit (what you see)", function()
+			put(Vector3.zero)
+		end))
+		sitState.synced = HeadSit.lead == "sync" and setSync(getRoot(player.Character), getRoot(target.Character) or getHead(target.Character))
 		return true
 	end
 
@@ -2885,16 +3275,13 @@ function HeadSit.setStatus(msg) notify(msg) end
 		end)
 		if sitState.spectating then HeadSit.spectate(true) end
 
-		local usedHidden = false
-		if sethiddenproperty then
-			usedHidden = startHiddenPath(target)
-		end
-		if not usedHidden then
+		local followed = startFollowing(target)
+		if not followed then
 			attachFallback(myRoot, getHead(target.Character))
 		end
 
 		HeadSit.setStatus(
-			"Sitting on " .. target.Name .. (usedHidden and "  [rep]" or "  [align]"),
+			"Sitting on " .. target.Name .. (not followed and "  [align]" or sitState.synced and "  [sync]" or "  [lead]"),
 			Color3.fromRGB(0, 255, 180)
 		)
 		return true
@@ -2904,11 +3291,13 @@ function HeadSit.setStatus(msg) notify(msg) end
 		if not sitState.active then return end
 		sitState.active = false
 
-		if sitState.conn      then pcall(function() sitState.conn:Disconnect()      end) sitState.conn = nil      end
-		if sitState.charConn  then pcall(function() sitState.charConn:Disconnect()  end) sitState.charConn = nil  end
-		if sitState.stateConn then pcall(function() sitState.stateConn:Disconnect() end) sitState.stateConn = nil end
-		if sitState.moveConn  then pcall(function() sitState.moveConn:Disconnect()  end) sitState.moveConn = nil  end
-		if sitState.targetConn then pcall(function() sitState.targetConn:Disconnect() end) sitState.targetConn = nil end
+		if sitState.conn      then pcall(function() sitState.conn:Disconnect()      end); sitState.conn = nil      end
+		if sitState.sendConn  then pcall(function() sitState.sendConn:Disconnect()  end); sitState.sendConn = nil  end
+		pcall(function() RunService:UnbindFromRenderStep("CommandBarHeadSit") end)
+		if sitState.charConn  then pcall(function() sitState.charConn:Disconnect()  end); sitState.charConn = nil  end
+		if sitState.stateConn then pcall(function() sitState.stateConn:Disconnect() end); sitState.stateConn = nil end
+		if sitState.moveConn  then pcall(function() sitState.moveConn:Disconnect()  end); sitState.moveConn = nil  end
+		if sitState.targetConn then pcall(function() sitState.targetConn:Disconnect() end); sitState.targetConn = nil end
 
 		detachPhysics()
 
@@ -2916,6 +3305,7 @@ function HeadSit.setStatus(msg) notify(msg) end
 			local root = getRoot(player.Character)
 			if root then
 				pcall(sethiddenproperty, root, "PhysicsRepRootPart", nil)
+				pcall(sethiddenproperty, root, "PhysicsRepRootRef", nil)
 			end
 		end
 
@@ -2945,6 +3335,7 @@ function HeadSit.setStatus(msg) notify(msg) end
 
 	-- Watch the target (or a given player) through the camera; false puts it back on you
 	function HeadSit.spectate(on, who)
+		HeadSit.unwatch() -- the spectate window lets go of the camera
 		sitState.spectating = on and true or false
 		local cam = workspace.CurrentCamera
 		local whom = on and (who or sitState.target) or player
@@ -2964,9 +3355,9 @@ function HeadSit.setStatus(msg) notify(msg) end
 
 	function HeadSit.cycle(step)
 		local list = otherPlayers()
-		if #list == 0 then HeadSit.setStatus("No other players.") return end
+		if #list == 0 then HeadSit.setStatus("No other players."); return end
 		local idx = 0
-		for i, p in ipairs(list) do if p == sitState.target then idx = i break end end
+		for i, p in ipairs(list) do if p == sitState.target then idx = i; break end end
 		local nextIdx = ((idx - 1 + step) % #list) + 1
 		if idx == 0 then nextIdx = step > 0 and 1 or #list end
 		HeadSit.start(list[nextIdx].Name)
@@ -2994,6 +3385,7 @@ local function sitOn(query)
 		query = p.Name
 	end
 	HeadSit.start(query)
+	return nil
 end
 track(RunService.Stepped:Connect(timed("Head sit", function()
 	if not sitState.active then return end
@@ -3101,6 +3493,7 @@ local Esp, Hide, LowGfx, Mute = {on = false}, {}, {on = false}, {}
 			if p then return p end
 			o = o.Parent
 		end
+		return nil
 	end
 	local tagLeaderboard -- the HIDDEN tag in the leaderboard, below
 	Hide.isHidden = function(p) return isOn(p.UserId) end
@@ -3120,6 +3513,7 @@ local Esp, Hide, LowGfx, Mute = {on = false}, {}, {on = false}, {}
 	-- ;unpermmute on someone still hidden: what their sound goes back to when they are shown
 	Hide.handOff = function(o, k, v)
 		if saved[o] and saved[o][k] ~= nil then saved[o][k] = v; return true end
+		return nil
 	end
 	-- A red HIDDEN tag next to their name in Roblox's leaderboard (top right). Only you see it.
 	-- Roblox redraws the leaderboard often, so this checks twice a second and puts it back.
@@ -3245,12 +3639,15 @@ end)()
 	Mute.list = function() return muted end
 	local function pause(id, on) -- voice chat, the way Roblox's own player list mutes someone
 		if (paused[id] == true) == on then return end
-		local ok = pcall(function() game:GetService("VoiceChatInternal"):SubscribePause(id, on) end)
+		local ok = pcall(function()
+			local voice: any = game:GetService("VoiceChatInternal")
+			voice:SubscribePause(id, on)
+		end)
 		paused[id] = (ok and on) or nil
 	end
 	local function hookChat() -- blanks their messages before your chat shows them (only if the game's own handler can be kept)
-		if hooked or type(getcallbackvalue) ~= "function" then return end
-		local ok, old = pcall(getcallbackvalue, TextChatService, "OnIncomingMessage")
+		if hooked or type(exec.getcallbackvalue) ~= "function" then return end
+		local ok, old = pcall(exec.getcallbackvalue, TextChatService, "OnIncomingMessage")
 		if not ok then return end
 		hooked, original = true, old
 		pcall(function()
@@ -3262,6 +3659,7 @@ end)()
 					return blank
 				end
 				if original then return original(message) end
+				return nil
 			end
 		end)
 	end
@@ -3396,6 +3794,7 @@ end)()
 	gui.Destroying:Connect(function() screen:Destroy() end)
 	local marks = {} -- [player] = what was made for them
 	local RED, GREEN = Color3.fromRGB(255, 60, 60), Color3.fromRGB(60, 220, 90)
+	local TEAM_BLUE = Color3.fromRGB(60, 140, 255)
 	local function remove(p)
 		local m = marks[p]
 		if m then
@@ -3450,6 +3849,7 @@ end)()
 				local m = marks[p]
 				if not m or m.character ~= character then m = build(p, character) end
 				local color = look.team and p.Team and p.TeamColor.Color or RED
+				if Esp.teamBlue then color = (p.Team ~= nil and p.Team == player.Team) and TEAM_BLUE or RED end -- ;espteam: teammates blue, everyone else red
 				local hl = m.highlight
 				hl.FillColor, hl.OutlineColor = color, WHITE
 				hl.FillTransparency = look.chams and (look.transparent and 0.8 or 0.35) or 1
@@ -3534,8 +3934,18 @@ end)()
 		end
 		set(Lighting, {GlobalShadows = false})
 		set(workspace.Terrain, {Decoration = false, WaterWaveSize = 0, WaterWaveSpeed = 0, WaterReflectance = 0})
+			local lowAdds = 0 -- counts new parts while on, for the cleanup below
 		for _, place in ipairs({workspace, Lighting}) do
-			table.insert(conns, place.DescendantAdded:Connect(timed("Low graphics", function(o) if LowGfx.on then lower(o) end end)))
+			table.insert(conns, place.DescendantAdded:Connect(timed("Low graphics", function(o)
+					if not LowGfx.on then return end
+					lower(o)
+					lowAdds = lowAdds + 1
+					if lowAdds % 500 == 0 then -- forget parts that were destroyed, so a long session doesn't keep every one of them
+						for part in pairs(saved) do
+							if not part.Parent then saved[part] = nil end
+						end
+					end
+				end)))
 		end
 		task.spawn(function() -- a little at a time, so big maps don't freeze
 			for _, place in ipairs({workspace, Lighting}) do
@@ -3549,12 +3959,50 @@ end)()
 	end
 end)()
 
----------------- Ctrl lock and shift lock ----------------
--- The same lock, switched by Ctrl (;ctrllock) or Shift (;shiftlock): the mouse stays in the middle, you face where the camera looks,
+local lock = (function()
+---------------- Ctrl lock and shift lock (Infinite Yield's way) ----------------
+-- Roblox has its own shift lock: the mouse stays in the middle and you turn with the camera. The key that switches it
+-- is kept in the mouse lock controller. ;ctrllock moves that key to Left Control, ;unctrllock moves it back to Shift,
+-- and ;enableshiftlock (also ;enablesl) turns Roblox's shift lock on and keeps it on.
+local boundKeys = nil -- the BoundKeys value we changed, so reset can put back what was there
+local function mouseLockController()
+	local scripts = player:WaitForChild("PlayerScripts", 5)
+	local playerModule = scripts and scripts:WaitForChild("PlayerModule", 5)
+	local cameraModule = playerModule and playerModule:WaitForChild("CameraModule", 5)
+	return cameraModule and cameraModule:WaitForChild("MouseLockController", 5)
+end
+local function setBoundKey(key)
+	local controller = mouseLockController()
+	if not controller then notify("This game has no shift lock to switch"); return false end
+	boundKeys = controller:FindFirstChild("BoundKeys")
+	if not boundKeys then boundKeys = make("StringValue", {Name = "BoundKeys", Value = "LeftShift"}, controller) end -- Roblox's default key
+	pcall(change, boundKeys, "Value", key)
+	return true
+end
+local function resetBoundKey()
+	if boundKeys then undo(boundKeys, "Value"); boundKeys = nil end
+end
+local shiftLockWatch = nil -- keeps Roblox's shift lock on, even when the game turns it off
+local function setShiftLock(on)
+	if shiftLockWatch then shiftLockWatch:Disconnect(); shiftLockWatch = nil end
+	if not on then pcall(undo, player, "DevEnableMouseLock"); return true end
+	local ok, err = pcall(change, player, "DevEnableMouseLock", true)
+	if not ok or player.DevEnableMouseLock ~= true then -- Roblox can refuse this from the client, so say so instead of failing silently
+		notify("Roblox didn't allow the shift lock to change" .. (ok and "" or ": " .. tostring(err)))
+		return false
+	end
+	shiftLockWatch = player:GetPropertyChangedSignal("DevEnableMouseLock"):Connect(function()
+		if not player.DevEnableMouseLock then pcall(function() player.DevEnableMouseLock = true end) end
+	end)
+	return true
+end
+
+---------------- Centre lock (;shiftlock) ----------------
+-- ;shiftlock: the mouse stays in the middle, you face where the camera looks,
 -- and the camera sits over your right shoulder
 local CTRL_OFFSET, CTRL_ICON = Vector3.new(1.75, 0, 0), "rbxasset://textures/MouseLockedCursor.png"
 local ctrlLock, ctrlSaved = false, nil -- ctrlSaved: what was there before, to put back
-local lockKey = nil -- "CtrlLock" or "ShiftLock": the key that switches the lock; none until ;ctrllock or ;shiftlock
+local lockKey = nil -- "ShiftLock" once ;shiftlock is on; none until then
 local function useLockKey(which)
 	lockKey = which
 	-- Roblox's own shift lock also uses Shift, so it waits while this one is on
@@ -3567,12 +4015,11 @@ end
 local function lockPressed(key)
 	local k = lockKey and keys[lockKey]
 	if not k or k == NONE then return false end
-	if lockKey == "CtrlLock" and flying then return false end -- flying uses Left Ctrl to go down
 	return key == k or (k == K.LeftShift and key == K.RightShift) -- either Shift, like Roblox's
 end
 local function ctrlStep()
 	-- the mouse is free while you use the command bar or settings
-	local free = settings.Visible or bar.Visible or typing ~= nil or UIS:GetFocusedTextBox() ~= nil
+	local free = settings.Visible or bar.Visible or isTyping()
 	UIS.MouseBehavior = free and Enum.MouseBehavior.Default or Enum.MouseBehavior.LockCenter
 	UIS.MouseIcon = free and ctrlSaved.icon or CTRL_ICON
 	local h, r = hum(), root()
@@ -3604,6 +4051,21 @@ local function setCtrlLock(on)
 	ctrlSaved = nil
 end
 
+local function lockOn(which, label)
+	useLockKey(which)
+	setCtrlLock(true)
+	notify(label.." on - press "..(keys[which] == NONE and "(no key set)" or keys[which].Name).." to switch")
+end
+local function lockOff(label)
+	useLockKey(nil) -- the key does nothing until you turn it on again
+	setCtrlLock(false)
+	notify(label.." off")
+end
+	return {setCtrlLock = setCtrlLock, useLockKey = useLockKey, lockPressed = lockPressed, lockOn = lockOn, lockOff = lockOff,
+		setShiftLock = setShiftLock, resetBoundKey = resetBoundKey, setBoundKey = setBoundKey,
+		toggleCtrlLock = function() setCtrlLock(not ctrlLock) end}
+end)()
+
 ---------------- Commands ----------------
 local commands, labels, group = {}, {}, nil
 local function add(name, usage, fn)
@@ -3626,7 +4088,7 @@ end)
 add("speed", "speed <n> - walk speed", function(a) change(hum(), "WalkSpeed", num(a,16)) end)
 -- Only on once you type it (re-running the script starts with it off), then it stays on when you die until ;uncfspeed
 add("cfspeed", "cfspeed <n> - CFrame speed", function(a)
-	cfSpeed = math.max(num(a,50), 0)
+	cfSpeed = math.max(num(a,5), 0)
 	notify(cfSpeed > 0 and "CFrame speed: "..cfSpeed or "CFrame speed off")
 end)
 add("uncfspeed", "uncfspeed - stop CFrame speed", function()
@@ -3668,10 +4130,9 @@ add("unspin", "unspin - stop spinning", unspin)
 add("reset", "reset - respawn", function() hum().Health = 0 end)
 add("view", "view <player> - spectate", function(a)
 	local p = find(a)
-	local h = p and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-	if h then camera.CameraSubject = h else notify("Player not found") end
+	if p then HeadSit.watch(p) else notify("Player not found") end
 end)
-add("unview", "unview - camera back to you", function() camera.CameraSubject = hum() end)
+add("unview", "unview - camera back to you", function() HeadSit.unwatch(); camera.CameraSubject = hum() end)
 add("follow", "follow <player> - walk after them", function(a)
 	following = find(a)
 	if not following then notify("Player not found") end
@@ -3705,34 +4166,60 @@ add("hsprev", "hsprev - sit on the previous player", function() sitCycle(-1) end
 add("hsview", "hsview - watch who you sit on (again = off)", function()
 	if not (sitState.active or sitState.spectating) then return notify("Not sitting on anyone") end
 	HeadSit.spectate(not sitState.spectating)
+	return nil
 end)
 add("hsauto", "hsauto - stop on jump/move (on/off)", function()
 	local on = not sitState.autoStop.move
 	sitState.autoStop.move, sitState.autoStop.jump = on, on
 	notify(on and "Jumping or moving stops sitting" or "Only ;uhs or the Unsit key stops sitting")
 end)
+add("hslead", "hslead <+/-/ms/auto/off/sync> - behind on their screen: +   in front: -", function(a)
+	local n = tonumber(a)
+	if a == "+" or a == "-" then HeadSit.lead = math.clamp(HeadSit.leadTime() + (a == "+" and 0.05 or -0.05), 0, 1)
+	elseif n then HeadSit.lead = math.clamp(n, 0, 1000) / 1000
+	elseif a == "off" then HeadSit.lead = 0
+	elseif a == "sync" then
+		HeadSit.lead = "sync"
+		return notify("Head sit: sync - if you're still behind, type ;hslead auto")
+	elseif a == "auto" then HeadSit.lead = nil
+	elseif a then return notify("Use +, -, a number like 300, auto, off or sync") end
+	if HeadSit.lead == "sync" then return notify("Head sit: sync") end
+	notify("Head sit lead: "..math.floor(HeadSit.leadTime() * 1000 + 0.5).." ms"..(HeadSit.lead and "" or " (auto)"))
+	return nil
+end)
+options["Head sit lead ms"] = { -- saved unless it is automatic (a new name, so numbers tuned for the old, stronger lead are forgotten)
+	get = function() return HeadSit.lead end,
+	set = function(v) HeadSit.lead = v == "sync" and v or type(v) == "number" and math.clamp(v, 0, 1) or nil end,
+}
 add("hsoffset", "hsoffset <x> <y> <z> - adjust the spot", function(x, y, z)
 	if not x then setSitOffset(); return notify("Offset reset") end
 	setSitOffset({num(x,0), num(y,0), num(z,0)})
 	notify("Offset: "..table.concat(sitXYZ, ", "))
+	return nil
 end)
 add("coords", "coords - show position", function() notify(tostring(root().Position)) end)
-local function lockOn(which, label)
-	useLockKey(which)
-	setCtrlLock(true)
-	notify(label.." on - press "..(keys[which] == NONE and "(no key set)" or keys[which].Name).." to switch")
+add("ctrllock", "ctrllock - Ctrl switches Roblox's shift lock", function()
+	if lock.setBoundKey("LeftControl") then notify("Ctrl switches the shift lock now") end
+end)
+add("unctrllock", "unctrllock - the shift lock goes back to Shift", function()
+	if lock.setBoundKey("LeftShift") then notify("Shift switches the shift lock now") end
+end)
+local function enableShiftLock()
+	lock.useLockKey(nil)
+	lock.setCtrlLock(false) -- the centre lock goes off, so the two don't fight
+	if lock.setShiftLock(true) then notify("Shift lock is available now - press Shift to turn it on, or switch it on in settings") end
 end
-local function lockOff(label)
-	useLockKey(nil) -- the key does nothing until you turn it on again
-	setCtrlLock(false)
-	notify(label.." off")
-end
-add("ctrllock", "ctrllock - turn on, then Ctrl switches it", function() lockOn("CtrlLock", "Ctrl lock") end)
-add("unctrllock", "unctrllock - off, Ctrl does nothing", function() lockOff("Ctrl lock") end)
-add("shiftlock", "shiftlock - turn on, then Shift switches it", function() lockOn("ShiftLock", "Shift lock") end)
-add("unshiftlock", "unshiftlock - off, Shift does nothing", function() lockOff("Shift lock") end)
+add("enableshiftlock", "enableshiftlock - Roblox's shift lock on, for good (also ;enablesl)", enableShiftLock)
+commands.enablesl = enableShiftLock
+add("shiftlock", "shiftlock - turn on, then Shift switches it", function()
+	lock.setShiftLock(false)
+	lock.lockOn("ShiftLock", "Shift lock")
+end)
+add("unshiftlock", "unshiftlock - off, Shift does nothing", function() lock.lockOff("Shift lock") end)
 add("esp", "esp - see everyone through walls", function() Esp.set(true); notify("ESP on") end)
 add("unesp", "unesp - turn ESP off", function() Esp.set(false); notify("ESP off") end)
+add("espteam", "espteam - teammates show blue, everyone else red", function() Esp.teamBlue = true; Esp.set(true); notify("ESP team: teammates blue") end)
+add("unespteam", "unespteam - back to the normal ESP colors", function() Esp.teamBlue = false; notify("ESP team off") end)
 for _, o in ipairs({{"chams","ESP chams","colored bodies"}, {"espnames","ESP names","name and distance"},
 	{"esphealth","ESP health","health bar"}, {"esptransparent","ESP transparent","see-through chams"},
 	{"espoutline","ESP outline","outline"}}) do
@@ -3763,6 +4250,7 @@ local function hideCommand(on)
 		Hide.set(p, on)
 		if not on and Hide.isPerm(p.UserId) then return notify(p.Name.." is perm hidden - use ;unpermhide") end
 		notify((on and "Hidden: " or "Shown: ")..p.Name)
+		return nil
 	end
 end
 add("hide", "hide <player/all> - make them vanish (you only)", hideCommand(true))
@@ -3786,6 +4274,7 @@ local function permTargets(name, list) -- people in this server, or anyone alrea
 			if n:lower():sub(1, #lower) == lower or tostring(id) == name then return {{id, n}}, n end
 		end
 	end
+	return nil
 end
 local function permCommand(setter, list, on, done, already)
 	return function(...)
@@ -3797,6 +4286,7 @@ local function permCommand(setter, list, on, done, already)
 			if t[1] ~= player.UserId then setter(t[1], t[2], on) end
 		end
 		notify(done..who)
+		return nil
 	end
 end
 add("permhide", "permhide <player/all> - hide them in every server (saved)", permCommand(Hide.setPerm, Hide.permList, true, "Perm hidden: "))
@@ -3833,11 +4323,12 @@ local function serverHop() -- another public server with room, or any server if 
 	local function get(url)
 		local ok, body = pcall(function() return game:HttpGet(url) end)
 		if ok and type(body) == "string" then return body end
-		local send = request or http_request or (syn and syn.request) -- whichever your executor has
+		local send = exec.request or exec.http_request or (exec.syn and exec.syn.request) -- whichever your executor has
 		if send then
 			ok, body = pcall(function() return send({Url = url, Method = "GET"}).Body end)
 			if ok and type(body) == "string" then return body end
 		end
+		return nil
 	end
 	local servers, cursor = {}, nil
 	for _ = 1, 3 do
@@ -3853,7 +4344,7 @@ local function serverHop() -- another public server with room, or any server if 
 		if #servers > 0 or type(cursor) ~= "string" then break end
 	end
 	if #servers > 0 then
-		notify("Server hopping...")
+		notify("Server hopping... the bar closes on the new server, so put it in your executor's auto execute folder to get it back")
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, servers[math.random(#servers)], player)
 	else
 		notify("Couldn't get the server list - joining any server")
@@ -3871,6 +4362,7 @@ add("moon", "moon - low gravity", function() change(workspace, "Gravity", 30) en
 add("normal", "normal - reset movement and camera", function()
 	change(hum(), "WalkSpeed", 16); setJump(50)
 	change(workspace, "Gravity", 196.2); change(camera, "FieldOfView", 70)
+	HeadSit.unwatch()
 	camera.CameraSubject = hum()
 	following = nil -- cfspeed stays on: only ;uncfspeed or a reset button turns it off
 	unsit()
@@ -3929,6 +4421,23 @@ end
 add("dark", "dark - dim lighting", function() change(Lighting, "Brightness", 0) end)
 add("firstperson", "firstperson - lock first person", function() change(player, "CameraMode", Enum.CameraMode.LockFirstPerson) end)
 add("thirdperson", "thirdperson - normal camera", function() change(player, "CameraMode", Enum.CameraMode.Classic) end)
+for _, name in ipairs({"fixcam","restorecam"}) do
+	add(name, name.." - camera stuck or weird? puts it back on you, back to normal", function()
+		if freecam.on then freecam.set(false, true) end
+		sitState.spectating = false
+		HeadSit.unwatch() -- ;spectate and ;view
+		lock.setCtrlLock(false) -- the centre lock moves the camera to the side
+		undo(camera, "FieldOfView")
+		undo(player, "CameraMaxZoomDistance", "CameraMode") -- what the game had
+		local cam, h = workspace.CurrentCamera, hum()
+		cam.CameraType = Enum.CameraType.Custom -- a cutscene or menu can leave it frozen
+		cam.CameraSubject = h
+		if cam.FieldOfView < 50 or cam.FieldOfView > 100 then cam.FieldOfView = 70 end
+		h.CameraOffset = Vector3.zero
+		UIS.MouseBehavior, UIS.MouseIconEnabled = Enum.MouseBehavior.Default, true
+		notify("Camera fixed")
+	end)
+end
 local uiHidden = false
 add("hideui", "hideui - hide Roblox UI", function() uiHidden = true; StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false) end)
 add("showui", "showui - show Roblox UI", function() uiHidden = false; StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, true) end)
@@ -4001,7 +4510,7 @@ quick({telescope=10, narrow=40, wide=100, quake=120}, "fov", function(v) change(
 group = "Emotes"
 for _, e in ipairs({"wave","point","dance","dance2","dance3","laugh","cheer"}) do
 	add(e, e.." - emote (R15)", function()
-		local ok, played = pcall(function() return hum():PlayEmote(e) end)
+		local ok, played = pcall(function() return hum():PlayEmoteAsync(e) end)
 		if not (ok and played) then notify("Emote needs an R15 avatar") end
 	end)
 end
@@ -4010,6 +4519,7 @@ end
 -- One per tab on the left. Each puts back what that tab's commands can change.
 local function cameraBack()
 	sitState.spectating = false
+	HeadSit.unwatch()
 	if hum() then camera.CameraSubject = hum() end
 end
 local tabResets = {
@@ -4031,10 +4541,13 @@ local tabResets = {
 		unsit()
 		sitState.autoStop.move, sitState.autoStop.jump = true, true
 		setSitOffset()
+		HeadSit.lead = nil
 	end,
 	["Camera and screen"] = function()
-		useLockKey(nil)
-		setCtrlLock(false)
+		lock.setShiftLock(false)
+		lock.resetBoundKey()
+		lock.useLockKey(nil)
+		lock.setCtrlLock(false)
 		undo(camera, "FieldOfView")
 		undo(player, "CameraMaxZoomDistance", "CameraMode")
 		cameraBack()
@@ -4071,7 +4584,7 @@ return({z=string.sub,AY=function(V,V,M,Y)(Y)[0Xb]=V[0B110__111]();M=(0B111110);r
 	group = "Menus and players"
 	add("antivcb", "antivcb - run your AntiVCB script (stays on until you leave)", function()
 		if _G.CommandBarAntiVCB then return notify("AntiVCB is already on") end
-		local compile = loadstring or load
+		local compile = loadstring or exec.load
 		if type(compile) ~= "function" then return notify("AntiVCB: your executor has no loadstring") end
 		local fn, err = compile(ANTIVCB_SOURCE, "=AntiVCB")
 		if not fn then
@@ -4088,6 +4601,7 @@ return({z=string.sub,AY=function(V,V,M,Y)(Y)[0Xb]=V[0B110__111]();M=(0B111110);r
 				notify("AntiVCB error - see F9")
 			end
 		end)
+		return nil
 	end)
 end
 
@@ -4198,6 +4712,7 @@ add("resetall", "resetall - undo every tab on the left", resetAll)
 		if p == player then return notify("That's you") end
 		start(p)
 		notify("Located "..p.Name..": "..where(p)..(Hide.isHidden(p) and " (they're hidden)" or ""))
+		return nil
 	end)
 	add("unlocate", "unlocate <player/all> - stop locating them (nothing = everyone)", function(...)
 		local name = table.concat({...}, " ")
@@ -4209,6 +4724,7 @@ add("resetall", "resetall - undo every tab on the left", resetAll)
 		if not (p and located[p]) then return notify("Not locating that player") end
 		stop(p)
 		notify("Stopped locating "..p.Name)
+		return nil
 	end)
 end)()
 
@@ -4224,7 +4740,10 @@ end)()
 		return y
 	end
 	local setAntiVoid
+	local fakeoutQuiet = 0 -- the pause ;fakeout itself set in fakeFlingUntil
+	local endFakeout -- set while ;fakeout has you under the map: brings you back
 	local function setInfVoid(on, quiet)
+		if endFakeout then endFakeout() end
 		if on then
 			if antiVoid then setAntiVoid(false, true) end
 			if voidWas == nil then voidWas = workspace.FallenPartsDestroyHeight end
@@ -4240,6 +4759,7 @@ end)()
 			if voidWas ~= nil then pcall(function() workspace.FallenPartsDestroyHeight = voidWas end) end
 			if not quiet then notify("Infinite void off") end
 		end
+		return nil
 	end
 	setAntiVoid = function(on, quiet)
 		if on and infVoid then setInfVoid(false, true) end
@@ -4253,7 +4773,7 @@ end)()
 		return CFrame.new(r.Position.X, (voidY() or 0) + 300, r.Position.Z)
 	end
 	track(RunService.Heartbeat:Connect(timed("Anti void", function()
-		if not antiVoid then return end
+		if not antiVoid or endFakeout then return end
 		local h, r = hum(), root()
 		local y = voidY()
 		if not (h and r and y) or h.Health <= 0 then return end
@@ -4270,19 +4790,140 @@ end)()
 		end
 	end)))
 
-	---- Anti-AFK: Roblox kicks you after 20 idle minutes; a pretend click every time it notices you're idle
+	---- Fakeout: drop into the void so it looks like you died, then come back to where you were
+	local function fakeout(seconds)
+		if endFakeout then return end
+		local h, r = hum(), root()
+		if not (h and r) or h.Health <= 0 then return notify("You need to be alive for that") end
+		if os.clock() < fakeFlingUntil and fakeFlingUntil ~= fakeoutQuiet then return notify("Wait until the fake fling is over") end
+		seconds = math.clamp(tonumber(seconds) or 1, 0.3, 10)
+		unsit() -- off someone's head
+		if h.SeatPart then -- out of a car or chair first, or it comes along
+			h.Sit = false
+			task.wait()
+			if endFakeout or root() ~= r then return end
+		end
+		if voidWas == nil then voidWas = workspace.FallenPartsDestroyHeight end
+		-- no void while you're down there, or you would really die
+		if not pcall(function() workspace.FallenPartsDestroyHeight = 0 / 0 end) then
+			return notify("Your executor can't change the void height")
+		end
+		local back, me = r.CFrame, char()
+		local under = CFrame.new(back.Position.X, (tonumber(voidWas) or -500) - 25, back.Position.Z) * back.Rotation
+		local untilTime = os.clock() + seconds
+		fakeoutQuiet = untilTime + 0.5
+		fakeFlingUntil = fakeoutQuiet -- anti-fling and anti void leave you alone
+		local conn
+		local function put(cf)
+			r.CFrame = cf
+			r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+		end
+		local function done()
+			if not endFakeout then return end
+			endFakeout = nil
+			fakeoutQuiet = os.clock() + 0.5
+			fakeFlingUntil = fakeoutQuiet
+			conn:Disconnect()
+			if char() == me and r.Parent and h.Health > 0 then put(back) end -- not if you respawned meanwhile
+			if not infVoid then pcall(function() workspace.FallenPartsDestroyHeight = voidWas end) end
+		end
+		endFakeout = done
+		conn = RunService.Heartbeat:Connect(function()
+			if os.clock() >= untilTime or char() ~= me or not r.Parent or h.Health <= 0 then return done() end
+			put(under)
+			return nil
+		end)
+		put(under)
+		return nil
+	end
+
+	---- Anti-AFK: Roblox kicks you after 20 idle minutes. When it notices you're idle (after about 2 minutes, then every
+	-- half minute) this sends some input, a bit different each time. It does nothing while you're playing yourself.
+	-- Roblox says how long you've been idle: if that keeps growing, the input didn't count, and the other way is tried.
+	-- The developer console (F9) says every 5 minutes how it's going.
 	local afkConn
 	local function setAntiAfk(on)
 		if afkConn then afkConn:Disconnect(); afkConn = nil end
-		if on then
-			afkConn = player.Idled:Connect(function()
-				pcall(function()
-					local vu = game:GetService("VirtualUser")
-					vu:CaptureController()
-					vu:ClickButton2(Vector2.new())
-				end)
-			end)
+		if not on then return end
+		local mine
+		local lastIdle, lastKind, misses, sent, warned = nil, nil, 0, 0, false
+		local function running() return afkConn == mine end
+
+		local function click() -- a right click somewhere along the top edge, where it hits nothing
+			local vu = game:GetService("VirtualUser")
+			local at = Vector2.new(math.random(0, math.max(1, math.floor(camera.ViewportSize.X))), math.random(0, 4))
+			vu:CaptureController()
+			vu:Button2Down(at, camera.CFrame)
+			task.wait(math.random(5, 25) / 100)
+			vu:Button2Up(at, camera.CFrame)
 		end
+		local function key() -- F15: a key that games don't use
+			local vim = game:GetService("VirtualInputManager")
+			vim:SendKeyEvent(true, Enum.KeyCode.F15, false, game)
+			task.wait(math.random(5, 25) / 100)
+			vim:SendKeyEvent(false, Enum.KeyCode.F15, false, game)
+		end
+
+		-- Something games can see too, for the ones with their own AFK check. Never the same one twice in a row.
+		local extras = {
+			jump = function(h) h.Jump = true end,
+			look = function() -- look aside for a moment, and back
+				local angle = math.rad(math.random(8, 20)) * (math.random(2) == 1 and 1 or -1)
+				local function turn(by)
+					local around = camera.Focus.Position
+					camera.CFrame = CFrame.new(around) * CFrame.Angles(0, by, 0) * CFrame.new(-around) * camera.CFrame
+				end
+				turn(angle)
+				task.wait(math.random(4, 12) / 10)
+				turn(-angle)
+			end,
+			turn = function(_, r) r.CFrame = r.CFrame * CFrame.Angles(0, math.rad(math.random(-60, 60)), 0) end,
+			nothing = function() end,
+		}
+		local function extra()
+			local h, r = hum(), root()
+			if not (h and r) or h.Health <= 0 or h.Sit or r.Anchored then return end
+			if flying or freecam.on or sitState.active or endFakeout or UIS:GetFocusedTextBox() then return end
+			local kinds = {}
+			for kind in pairs(extras) do
+				if kind ~= lastKind then table.insert(kinds, kind) end
+			end
+			lastKind = kinds[math.random(#kinds)]
+			extras[lastKind](h, r)
+		end
+
+		mine = player.Idled:Connect(function(idle)
+			idle = tonumber(idle) or 0
+			if sent > 0 and lastIdle and idle > lastIdle + 10 then misses += 1 else misses = 0 end -- still counting: it didn't notice
+			lastIdle = idle
+			if misses >= 4 and not warned then
+				warned = true
+				warn("[CommandBar] Anti-AFK: Roblox still counts you as idle ("..math.floor(idle / 60).." min)")
+				notify("Anti-AFK isn't working - you may get kicked")
+			elseif misses == 0 then
+				warned = false
+			end
+			task.wait(math.random(0, 80) / 10) -- not at the exact same moment each time
+			if not running() then return end
+			local first, second = click, key
+			if misses % 2 == 1 then first, second = key, click end
+			if not pcall(first) then pcall(second) end
+			sent += 1
+			if misses >= 2 then pcall(second) end
+			pcall(extra)
+		end)
+		afkConn = mine
+		task.spawn(function()
+			local minutes = 0
+			print("[CommandBar] Anti-AFK is on")
+			while true do
+				task.wait(300)
+				if not running() then return end -- switched off or started again
+				minutes += 5
+				print("[CommandBar] Anti-AFK "..(misses >= 4 and "is NOT getting through" or "is still working").." ("..minutes.." min)")
+				if _G.CommandBarAntiVCB then print("[CommandBar] AntiVCB is working") end -- started, and no error since
+			end
+		end)
 	end
 
 	---- Infinite jump: jump again in mid air
@@ -4328,7 +4969,7 @@ end)()
 		end
 		local forward, right = look(), Vector3.new(math.cos(cam.yaw), 0, -math.sin(cam.yaw))
 		local f, s, up = 0, 0, 0
-		if not (typing or UIS:GetFocusedTextBox()) then
+		if not isTyping() then
 			local function down(k) return UIS:IsKeyDown(k) and 1 or 0 end
 			f = math.max(down(KC.W), down(KC.Up)) - math.max(down(KC.S), down(KC.Down))
 			s = math.max(down(KC.D), down(KC.Right)) - math.max(down(KC.A), down(KC.Left))
@@ -4397,11 +5038,13 @@ end)()
 			cam.flyWas = nil
 			if not quiet then notify("Free cam off") end
 		end
+		return nil
 	end
 
 	---- Fake fling: you get thrown spinning into the air like someone flung you, then you're put back
 	local faking = false
 	local function fakeFling()
+		if endFakeout then endFakeout() end -- back up first
 		local h, r = hum(), root()
 		if faking then return notify("Already being fake flung") end
 		if not (h and r) or h.Health <= 0 then return notify("No character right now") end
@@ -4426,6 +5069,7 @@ end)()
 			fakeFlingUntil, faking = 0, false
 			if flyWas then setFly(true, flyWas) end
 		end)
+		return nil
 	end
 
 	---- Murder Mystery 2: murderer red, sheriff blue, innocents green, and the gun the sheriff drops
@@ -4553,6 +5197,8 @@ end)()
 			gunRow.Text = "Gun drop ESP: "..(mm2.gun and "On" or "Off")
 		end
 		mm2.paint()
+		addReset(espRow, function() setMm2Esp(false) end)
+		addReset(gunRow, function() setMm2Gun(false) end)
 		espRow.Activated:Connect(function() setMm2Esp(not mm2.esp) end)
 		gunRow.Activated:Connect(function() setMm2Gun(not mm2.gun) end)
 		whoRow.Activated:Connect(whoIsWho)
@@ -4560,6 +5206,7 @@ end)()
 
 	-- the bar unloading puts everything back
 	gui.Destroying:Connect(function()
+		if endFakeout then endFakeout() end
 		if infVoid then setInfVoid(false, true) end
 		antiVoid = false
 		setAntiAfk(false)
@@ -4594,6 +5241,7 @@ end)()
 		if tonumber(a) then freecam.speed = math.clamp(tonumber(a), 5, 500) end
 		if freecam.on then return notify("Free cam speed "..math.floor(freecam.speed)) end
 		freecam.set(true)
+		return nil
 	end)
 	add("unfreecam", "unfreecam - camera back on you", function() freecam.set(false) end)
 	add("fc", "fc - same as freecam", function(...) commands.freecam(...) end)
@@ -4601,6 +5249,7 @@ end)()
 	group = "Movement"
 	add("infjump", "infjump - jump again in mid air", function() infJump = true; notify("Infinite jump on") end)
 	add("uninfjump", "uninfjump - stop infinite jump", function() infJump = false; notify("Infinite jump off") end)
+	add("fakeout", "fakeout <seconds> - drop into the void like you died, then come back (1 second if you don't say)", fakeout)
 	add("fakefling", "fakefling - get thrown spinning like you were flung, then put back", fakeFling)
 	add("unsit", "unsit - stand up", function()
 		local h = hum()
@@ -4680,6 +5329,7 @@ end)()
 		h.AutoRotate = false -- or walking would turn you away again
 		local flat = Vector3.new(them.Position.X, r.Position.Y, them.Position.Z) -- face them, stay upright
 		if (flat - r.Position).Magnitude > 0.1 then r.CFrame = CFrame.lookAt(r.Position, flat) end
+		return nil
 	end)))
 
 	tabResets["World"] = (function(old) return function() old(); setXray(false) end end)(tabResets["World"])
@@ -4702,6 +5352,7 @@ end)()
 		stopStare()
 		stare.target = p
 		notify("Staring at "..p.Name)
+		return nil
 	end)
 	add("unstare", "unstare - stop staring", function()
 		local had = stare.target
@@ -4715,10 +5366,10 @@ end)()
 -- Drag the title to move one (where you leave it is saved), X closes it. Options > Command windows turns them off.
 -- A function rather than a do block: its locals don't count against the 200 the main script may have.
 ;(function()
-	local W, ROW, TOP = 220, 30, 26
+	local W, ROW, TOP = 270, 30, 26
 	local windowsOn, spots, open = true, {}, {} -- open[id] = {frame = the window, refresh = {functions}}
 	local fps, frameCount, frameTime, sinceRefresh = 0, 0, 0, 0
-	local lastCf = 50 -- the speed cfspeed goes back to when you switch it on in its window
+	local lastCf = 5 -- the speed cfspeed goes back to when you switch it on in its window
 	local function show(v) return v and "On" or "Off" end
 	local function fmt(v)
 		v = tonumber(v) or 0
@@ -4727,7 +5378,8 @@ end)()
 	end
 	local function hasBody() return hum() ~= nil and root() ~= nil end
 
-	-- each row is {"text", label()}, {"button", label(), click()} or {"number", name, get(), set(value), step}
+	-- each row is {"text", label()}, {"button", label(), click(), reset()} or {"number", name, get(), set(value), step, reset()}
+	-- (no reset: no Reset button). Walk speed, gravity and so on go back to what the game had.
 	local defs = {
 		fps = {"FPS", {
 			{"text", function() return "FPS: "..math.floor(fps + 0.5) end},
@@ -4737,45 +5389,44 @@ end)()
 		fly = {"Fly", {
 			{"button", function() return "Fly: "..show(flying) end, function()
 				if flying then setFly(false) else setFly(true, fly.style) end
-			end},
+			end, function() setFly(false) end},
 			{"button", function() return "Style: "..(fly.style == "superman" and "Superman" or "Normal") end, function()
 				local style = fly.style == "superman" and "normal" or "superman"
 				if flying then setFly(true, style) else fly.style = style end
+			end, function()
+				if flying and fly.style ~= "normal" then setFly(true, "normal") else fly.style = "normal" end
 			end},
-			{"number", "Speed", function() return flySpeed end, function(v) flySpeed = math.max(v, 0) end, 10},
+			{"number", "Speed", function() return flySpeed end, function(v) flySpeed = math.max(v, 0) end, 10,
+				function() flySpeed = options["Fly speed"].get() end},
 			{"text", function() -- how fast you are really going, boost included
 				local now = flying and fly.speed and math.floor(fly.speed.Magnitude + 0.5) or 0
 				return "Now: "..now..(flying and fly.boosting and "  BOOST x"..fmt(fly.boost) or "")
 			end},
-			{"number", "Boost x", function() return fly.boost end, function(v) fly.boost = math.clamp(v, 1, 10) end, 0.25},
+			{"number", "Boost x", function() return fly.boost end, function(v) fly.boost = math.clamp(v, 1, 10) end, 0.25,
+				function() fly.boost = 1.5 end},
 			{"button", function()
 				local k = keys["Fly boost"]
 				return "Boost key: "..(k == NONE and "None" or k.Name) -- sfly also boosts with left click
-			end, function() showTab("keys") end},
-		}},
-		cfspeed = {"CFrame speed", {
-			{"button", function() return "CFrame speed: "..show(cfSpeed > 0) end, function()
-				if cfSpeed > 0 then lastCf, cfSpeed = cfSpeed, 0 else cfSpeed = lastCf end
-			end},
-			{"number", "Speed", function() return cfSpeed > 0 and cfSpeed or lastCf end, function(v)
-				v = math.max(v, 0)
-				if v > 0 then lastCf = v end
-				if cfSpeed > 0 then cfSpeed = v end
-			end, 10},
+			end, function() showTab("keys") end, function() keys["Fly boost"] = defaults["Fly boost"]; refreshKeys() end},
 		}},
 		movement = {"Movement", {
-			{"number", "Walk speed", function() return hum().WalkSpeed end, function(v) if hasBody() then change(hum(), "WalkSpeed", math.max(v, 0)) end end, 2},
-			{"number", "Jump power", function() return hum().JumpPower end, function(v) if hasBody() then setJump(math.max(v, 0)) end end, 5},
-			{"number", "Gravity", function() return workspace.Gravity end, function(v) change(workspace, "Gravity", math.max(v, 0)) end, 10},
-			{"button", function() return "Noclip: "..show(noclip) end, function() setNoclip(not noclip) end},
+			{"number", "Walk speed", function() return hum().WalkSpeed end, function(v) if hasBody() then change(hum(), "WalkSpeed", math.max(v, 0)) end end, 2,
+				function() undo(hum(), "WalkSpeed") end},
+			{"number", "Jump power", function() return hum().JumpPower end, function(v) if hasBody() then setJump(math.max(v, 0)) end end, 5,
+				function() undo(hum(), "JumpPower", "UseJumpPower") end},
+			{"number", "Gravity", function() return workspace.Gravity end, function(v) change(workspace, "Gravity", math.max(v, 0)) end, 10,
+				function() undo(workspace, "Gravity") end},
+			{"button", function() return "Noclip: "..show(noclip) end, function() setNoclip(not noclip) end, function() setNoclip(false) end},
 			{"button", function() return "Anti-fling: "..options["Anti-fling"].get() end, function()
 				local o = options["Anti-fling"]
 				o.set(o.get() == "On" and "Off" or "On")
-			end},
+			end, function() options["Anti-fling"].set(nil) end},
 		}},
 		camera = {"Camera", {
-			{"number", "FOV", function() return camera.FieldOfView end, function(v) change(camera, "FieldOfView", math.clamp(v, 1, 120)) end, 5},
-			{"number", "Max zoom", function() return player.CameraMaxZoomDistance end, function(v) change(player, "CameraMaxZoomDistance", math.max(v, 0.5)) end, 10},
+			{"number", "FOV", function() return camera.FieldOfView end, function(v) change(camera, "FieldOfView", math.clamp(v, 1, 120)) end, 5,
+				function() undo(camera, "FieldOfView") end},
+			{"number", "Max zoom", function() return player.CameraMaxZoomDistance end, function(v) change(player, "CameraMaxZoomDistance", math.max(v, 0.5)) end, 10,
+				function() undo(player, "CameraMaxZoomDistance") end},
 		}},
 		coords = {"Position", {
 			{"text", function()
@@ -4783,20 +5434,22 @@ end)()
 				return string.format("X %d  Y %d  Z %d", math.floor(p.X + 0.5), math.floor(p.Y + 0.5), math.floor(p.Z + 0.5))
 			end},
 			{"button", function() return "Copy position" end, function()
-				if type(setclipboard) ~= "function" then return notify("Your executor can't copy") end
+				if type(exec.setclipboard) ~= "function" then return notify("Your executor can't copy") end
 				local p = root().Position
-				setclipboard(string.format("%.2f, %.2f, %.2f", p.X, p.Y, p.Z))
+				exec.setclipboard(string.format("%.2f, %.2f, %.2f", p.X, p.Y, p.Z))
 				notify("Position copied")
+				return nil
 			end},
 			{"button", function() return "Save position" end, function() commands.savepos() end},
 			{"button", function() return "Go to saved position" end, function() commands.loadpos() end},
 		}},
 		freecam = {"Free cam", {
-			{"button", function() return "Free cam: "..show(freecam.on) end, function() freecam.set(not freecam.on) end},
-			{"number", "Speed", function() return freecam.speed end, function(v) freecam.speed = math.clamp(v, 5, 500) end, 10},
+			{"button", function() return "Free cam: "..show(freecam.on) end, function() freecam.set(not freecam.on) end, function() freecam.set(false) end},
+			{"number", "Speed", function() return freecam.speed end, function(v) freecam.speed = math.clamp(v, 5, 500) end, 10,
+				function() freecam.speed = 60 end},
 		}},
 		esp = {"ESP", {
-			{"button", function() return "ESP: "..show(Esp.on) end, function() Esp.set(not Esp.on) end},
+			{"button", function() return "ESP: "..show(Esp.on) end, function() Esp.set(not Esp.on) end, function() Esp.set(false) end},
 		}},
 	}
 	for _, label in ipairs({"ESP chams", "ESP outline", "ESP names", "ESP health", "ESP transparent", "ESP team colors"}) do
@@ -4804,7 +5457,7 @@ end)()
 			local o = options[label]
 			o.set(o.get() == "On" and "Off" or "On")
 			if o.get() == "On" and not Esp.on then Esp.set(true) end -- turning a part on shows ESP
-		end})
+		end, function() options[label].set(nil) end})
 	end
 	-- which window each command opens
 	local opens = {fps="fps", ping="fps", count="fps", fly="fly", sfly="fly", -- (cfspeed opens nothing: ;guicfspeed does)
@@ -4837,25 +5490,37 @@ end)()
 	end
 	local function close(id)
 		local win = open[id]
-		open[id] = nil
+		open[id], Size.live[id] = nil, nil
+		if id == "fly" then fly.windowOpen = false end
+		if win and win.closed then win.closed() end
 		if win then win.frame:Destroy() end
 	end
 	local function build(id)
 		local title, rows = defs[id][1], defs[id][2]
 		local count = 0
 		for _ in pairs(open) do count += 1 end
-		local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(W, TOP + #rows * (ROW + 4) + 6),
+		local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(W, TOP + #rows * (ROW + 4) + 22),
 			Position=UDim2.new(1, -W - 12, 0, 70 + count * 36), Active=true}, gui)
-		local head = make("TextLabel", {Size=UDim2.new(1,-TOP,0,TOP), Text="  "..title, TextSize=14,
+		local head = make("TextLabel", {Size=UDim2.new(1, id == "movement" and 0 or -TOP, 0, TOP), Text="  "..title, TextSize=14,
 			TextXAlignment=Enum.TextXAlignment.Left, Active=true}, frame)
-		make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
-			.Activated:Connect(function() close(id) end)
+		if id ~= "movement" then -- the speed window has no X: only ;unspeed closes it
+			make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
+				.Activated:Connect(function() close(id) end)
+		end
 		head.InputBegan:Connect(function(i)
 			if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
 				drag = {id = id, frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
 			end
 		end)
 		local win = {frame = frame, refresh = {}}
+		local function resetFor(y, reset)
+			make("TextButton", {Size=UDim2.fromOffset(46,ROW), Position=UDim2.new(1,-52,0,y), Text="Reset", TextSize=12}, frame)
+				.Activated:Connect(function()
+					local ok, err = pcall(reset)
+					if not ok then warn("[CommandBar] "..title..": "..tostring(err)) end
+					refresh(win)
+				end)
+		end
 		for n, r in ipairs(rows) do
 			local y = TOP + 4 + (n - 1) * (ROW + 4)
 			if r[1] == "text" then
@@ -4863,7 +5528,8 @@ end)()
 					TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, Text=""}, frame)
 				table.insert(win.refresh, function() l.Text = " "..r[2]() end)
 			elseif r[1] == "button" then
-				local b = make("TextButton", {Size=UDim2.new(1,-12,0,ROW), Position=UDim2.fromOffset(6,y), TextSize=14, Text=""}, frame)
+				local b = make("TextButton", {Size=UDim2.new(1,r[4] and -62 or -12,0,ROW), Position=UDim2.fromOffset(6,y), TextSize=14, Text=""}, frame)
+				if r[4] then resetFor(y, r[4]) end
 				local function paint() b.Text = r[2]() end
 				b.Activated:Connect(function()
 					local ok, err = pcall(r[3])
@@ -4871,13 +5537,14 @@ end)()
 					refresh(win)
 				end)
 				table.insert(win.refresh, paint)
-			else -- number: name, minus, box, plus
-				make("TextLabel", {Size=UDim2.new(1,-130,0,ROW), Position=UDim2.fromOffset(6,y), BorderSizePixel=0, TextSize=13,
+			else -- number: name, minus, box, plus, reset
+				make("TextLabel", {Size=UDim2.new(1,-180,0,ROW), Position=UDim2.fromOffset(6,y), BorderSizePixel=0, TextSize=13,
 					TextXAlignment=Enum.TextXAlignment.Left, Text=" "..r[2]}, frame)
-				local minus = make("TextButton", {Size=UDim2.fromOffset(26,ROW), Position=UDim2.new(1,-120,0,y), Text="-", TextSize=16}, frame)
-				local box = make("TextBox", {Size=UDim2.fromOffset(54,ROW), Position=UDim2.new(1,-90,0,y), Text="", TextSize=14,
+				local minus = make("TextButton", {Size=UDim2.fromOffset(26,ROW), Position=UDim2.new(1,-170,0,y), Text="-", TextSize=16}, frame)
+				local box = make("TextBox", {Size=UDim2.fromOffset(54,ROW), Position=UDim2.new(1,-140,0,y), Text="", TextSize=14,
 					ClearTextOnFocus=false}, frame)
-				local plus = make("TextButton", {Size=UDim2.fromOffset(26,ROW), Position=UDim2.new(1,-32,0,y), Text="+", TextSize=16}, frame)
+				local plus = make("TextButton", {Size=UDim2.fromOffset(26,ROW), Position=UDim2.new(1,-82,0,y), Text="+", TextSize=16}, frame)
+				resetFor(y, r[6])
 				local function set(v)
 					local ok, err = pcall(r[4], v)
 					if not ok then warn("[CommandBar] "..title..": "..tostring(err)) end
@@ -4894,6 +5561,8 @@ end)()
 			end
 		end
 		open[id] = win
+		if id == "fly" then fly.windowOpen = true end
+		Size.window(id, frame, W, TOP + #rows * (ROW + 4) + 22)
 		paintMenu() -- your menu theme
 		options["Menu corners"].set(options["Menu corners"].get())
 		if spots[id] then
@@ -4906,7 +5575,7 @@ end)()
 	local execText = ""
 	local function runCode(code, say)
 		if code:match("^%s*$") then return say("Nothing to run") end
-		local compile = loadstring or load
+		local compile = loadstring or exec.load
 		if type(compile) ~= "function" then return say("Your executor has no loadstring") end
 		local fn, err = compile(code, "=Executor")
 		if not fn then
@@ -4921,6 +5590,7 @@ end)()
 				say("Error: "..tostring(e))
 			end
 		end)
+		return nil
 	end
 	local function buildExecutor()
 		local EW, EH = 420, 280
@@ -4942,12 +5612,13 @@ end)()
 		box:GetPropertyChangedSignal("Text"):Connect(function() execText = box.Text end)
 		local run = make("TextButton", {Size=UDim2.new(0,90,0,32), Position=UDim2.new(0,6,1,-40), Text="Run"}, frame)
 		local clear = make("TextButton", {Size=UDim2.new(0,90,0,32), Position=UDim2.new(0,102,1,-40), Text="Clear"}, frame)
-		local result = make("TextLabel", {Size=UDim2.new(1,-210,0,32), Position=UDim2.new(0,202,1,-40), BorderSizePixel=0,
+		local result = make("TextLabel", {Size=UDim2.new(1,-230,0,32), Position=UDim2.new(0,202,1,-40), BorderSizePixel=0,
 			TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd, Text=""}, frame)
 		local function say(text) if result.Parent then result.Text = text end end
 		run.Activated:Connect(function() runCode(box.Text, say) end)
 		clear.Activated:Connect(function() box.Text = ""; say("") end)
 		open.executor = {frame = frame, refresh = {}, box = box}
+		Size.free("executor", frame, EW, EH, 320, 180)
 		paintMenu()
 		options["Menu corners"].set(options["Menu corners"].get())
 		if spots.executor then
@@ -4955,10 +5626,771 @@ end)()
 			frame.Position = UDim2.fromOffset(x, y)
 		end
 	end
+	-- The CFrame speed window: drawn like the settings, in your menu theme.
+	-- Picking a speed turns CFrame speed on; clicking the "Speed" line switches it off and on; Reset is 5 and off.
+	local CF_START, CF_MAX = 5, 50 -- the starting speed, and where the slider ends (the box takes any number)
+	local cfSliding -- the press that is moving the slider
+	local function buildCfSpeed()
+		local CW, CH = 300, 236
+		local count = 0
+		for _ in pairs(open) do count += 1 end
+		local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(CW, CH), Position=UDim2.new(1, -CW - 12, 0, 70 + count * 36),
+			Active=true}, gui)
+		local function put(class, parent, x, y, w, h, text, size, props)
+			local p = {Position=UDim2.fromOffset(x, y), Size=UDim2.fromOffset(w, h), Text=text, TextSize=size}
+			for k, v in pairs(props or {}) do p[k] = v end
+			return make(class, p, parent)
+		end
+		local head = put("TextLabel", frame, 0, 0, CW, TOP, "  CFrame speed", 14, {TextXAlignment=Enum.TextXAlignment.Left, Active=true})
+		put("TextLabel", head, CW - 158, 0, 150, TOP, ";guicfspeed to close", 12, {BackgroundTransparency=1, BorderSizePixel=0,
+			TextXAlignment=Enum.TextXAlignment.Right})
+		local body = make("Frame", {Position=UDim2.fromOffset(0, TOP), Size=UDim2.fromOffset(CW, CH - TOP), BackgroundTransparency=1,
+			BorderSizePixel=0}, frame)
+		local box = put("TextBox", body, 40, 10, 220, 34, "", 16, {ClearTextOnFocus=false})
+		local track1 = make("Frame", {Position=UDim2.fromOffset(40, 62), Size=UDim2.fromOffset(220, 10)}, body)
+		local knob = make("Frame", {AnchorPoint=Vector2.new(0.5, 0.5), Size=UDim2.fromOffset(20, 20), BorderSizePixel=0}, track1)
+		local slider = put("TextButton", body, 30, 52, 240, 30, "", 14, {BackgroundTransparency=1, BorderSizePixel=0, AutoButtonColor=false, ZIndex=3}) -- easy to grab
+		local line = put("TextButton", body, 40, 88, 220, 24, "", 14, {BackgroundTransparency=1, BorderSizePixel=0})
+
+		local win = {frame = frame, refresh = {}}
+		local function current() return cfSpeed > 0 and cfSpeed or lastCf end
+		local function set(v) -- 0 or less: off, and the last speed is remembered
+			if v > 0 then lastCf, cfSpeed = v, v else lastCf, cfSpeed = current(), 0 end
+			refresh(win)
+		end
+		table.insert(win.refresh, function()
+			local v = current()
+			if not box:IsFocused() then box.Text = fmt(v) end
+			line.Text = "Speed: "..fmt(v)..(cfSpeed > 0 and "" or " (Off)")
+			knob.Position = UDim2.fromScale(math.clamp((v - 1) / (CF_MAX - 1), 0, 1), 0.5)
+			knob.BackgroundColor3 = fg -- filled, so it stands out on the outlined slider
+			knob:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+		end)
+		local function slide(i)
+			local x = (i.Position.X - track1.AbsolutePosition.X) / math.max(track1.AbsoluteSize.X, 1)
+			set(math.floor(1 + math.clamp(x, 0, 1) * (CF_MAX - 1) + 0.5))
+		end
+		slider.InputBegan:Connect(function(i)
+			if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+				cfSliding = {input = i, move = slide}
+				slide(i)
+			end
+		end)
+		box.FocusLost:Connect(function()
+			local v = tonumber(box.Text)
+			if v then set(v) else refresh(win) end
+		end)
+		line.Activated:Connect(function() set(cfSpeed > 0 and 0 or lastCf) end)
+		for n, v in ipairs({5, 10, 15, 20}) do
+			put("TextButton", body, 32 + (n - 1) * 61, 118, 55, 34, tostring(v), 14).Activated:Connect(function() set(v) end)
+		end
+		put("TextButton", body, 32, 160, 55, 34, "-", 16).Activated:Connect(function() set(math.max(current() - 1, 1)) end)
+		put("TextButton", body, 93, 160, 116, 34, "Reset", 14).Activated:Connect(function()
+			lastCf, cfSpeed = CF_START, 0
+			refresh(win)
+		end)
+		put("TextButton", body, 215, 160, 55, 34, "+", 16).Activated:Connect(function() set(current() + 1) end)
+
+		head.InputBegan:Connect(function(i)
+			if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+				drag = {id = "cfspeed", frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
+			end
+		end)
+		open.cfspeed = win
+		Size.window("cfspeed", frame, CW, CH)
+		paintMenu() -- your menu theme
+		options["Menu corners"].set(options["Menu corners"].get())
+		if spots.cfspeed then
+			local x, y = fit(frame, spots.cfspeed[1], spots.cfspeed[2])
+			frame.Position = UDim2.fromOffset(x, y)
+		end
+		refresh(win)
+	end
+	track(UIS.InputChanged:Connect(function(i)
+		if cfSliding and (i == cfSliding.input or (cfSliding.input.UserInputType == T.MouseButton1 and i.UserInputType == T.MouseMovement)) then
+			cfSliding.move(i)
+		end
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if cfSliding and (i == cfSliding.input or i.UserInputType == cfSliding.input.UserInputType) then cfSliding = nil end
+	end))
+	-- The Mic Up window: teleports for the game Mic Up (the coordinates only fit that game), plus an Extra tab
+	local PLACES = {
+		{"Center", 2.4, 3.8, -483.8}, {"Sky Parkour", -115.2, 985.8, -339.9}, {"Donut Shop", -274.6, 5.8, -191.0},
+		{"Restaurant", -280.6, 5.8, -273.7}, {"House", -216.0, 8.9, -740.2}, {"Hall of Bots", 216.3, 3.8, 8266.0},
+		{"Concert Stage", -9.2, 13.9, -729.6}, {"Rating Hangout Room", 115.2, 24.6, -762.1}, {"School Office", 233.9, 6.1, -759.1},
+		{"Party Room", 286.0, 6.1, -598.8}, {"Fashion Runway", 5.5, 4.8, -177.2}, {"Campfire", 151.2, 4.4, -250.4},
+		{"Color Game", 288.0, 3.8, -218.1}, {"Minigames", 191.9, 4.8, -476.4}, {"Secret Area", -222.2, 3.8, 72184.2},
+	}
+	local EXTRAS = { -- name, what it does, is it on, switch
+		{"FTP", "Press the FTP key to teleport to your mouse", function() return ftp end,
+			function(on) if on then commands.ftp() else commands.unftp() end end},
+		{"Infinite baseplate", "Endless grass ground", function() return floorControl.isOn() end,
+			function(on) if on then commands.infbaseplate() else commands.uninfbaseplate() end end},
+		{"AntiVCB", "Stays on until you leave the game", function() return _G.CommandBarAntiVCB and true or false end,
+			function(on) if on then commands.antivcb() else notify("AntiVCB stays on until you leave the game") end end},
+	}
+	local trip = 0 -- goes up with every teleport, so only the newest one counts
+	local function visit(place)
+		if not hasBody() then return notify("Character not ready") end
+		trip += 1
+		local mine, pos = trip, Vector3.new(place[2], place[3], place[4])
+		task.spawn(function()
+			pcall(function() player:RequestStreamAroundAsync(pos, 3) end) -- loads the place first, or you could fall through it
+			if trip ~= mine or not gui.Parent or not hasBody() then return end
+			commands.topos(place[2], place[3], place[4])
+			notify("Teleported to "..place[1])
+		end)
+		return nil
+	end
+	local micTab = "Places"
+	local function buildMicUp()
+		local MW, MH = 330, 380
+		local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(MW, MH), Position=UDim2.new(0.5, -MW/2, 0.5, -MH/2),
+			Active=true}, gui)
+		local head = make("TextLabel", {Size=UDim2.new(1,-TOP,0,TOP), Text="  Mic Up", TextSize=14,
+			TextXAlignment=Enum.TextXAlignment.Left, Active=true}, frame)
+		make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
+			.Activated:Connect(function() close("micup") end)
+		head.InputBegan:Connect(function(i)
+			if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+				drag = {id = "micup", frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
+			end
+		end)
+		local search = make("TextBox", {Size=UDim2.new(1,-12,0,30), Position=UDim2.fromOffset(6,TOP+6), Text="", PlaceholderText="Search",
+			PlaceholderColor3=GRAY, ClearTextOnFocus=false, TextSize=14}, frame)
+		local tabs = {}
+		local list = make("ScrollingFrame", {Size=UDim2.new(1,-12,1,-TOP-98), Position=UDim2.fromOffset(6,TOP+76), BorderSizePixel=0,
+			CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=6}, frame)
+		make("UIListLayout", {Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder}, list)
+		make("UIPadding", {PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,2), PaddingLeft=UDim.new(0,2), PaddingRight=UDim.new(0,10)}, list)
+		local none = make("TextLabel", {Size=UDim2.new(1,0,0,30), LayoutOrder=1000, BorderSizePixel=0, Text="Nothing found", TextSize=14}, list)
+
+		local win = {frame = frame, refresh = {}}
+		local rows = {} -- {tab, name to search, frame}
+		local function row(tab, name, under, label) -- under: a smaller line below the name, or nil
+			local h = under and 46 or 38
+			local r = make("Frame", {Size=UDim2.new(1,0,0,h), LayoutOrder=#rows}, list)
+			make("TextLabel", {Size=UDim2.new(1,-104,0,under and 20 or h), Position=UDim2.fromOffset(8,under and 4 or 0), BorderSizePixel=0, BackgroundTransparency=1, Text=name,
+				TextSize=15, TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd}, r)
+			if under then
+				make("TextLabel", {Size=UDim2.new(1,-104,0,16), Position=UDim2.fromOffset(8,25), BorderSizePixel=0, BackgroundTransparency=1, Text=under,
+					TextSize=11, TextTransparency=0.35, TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd}, r)
+			end
+			table.insert(rows, {tab, name:lower(), r})
+			return make("TextButton", {Size=UDim2.new(0,84,0,30), Position=UDim2.new(1,-90,0,(h-30)/2), Text=label, TextSize=13}, r)
+		end
+		for _, place in ipairs(PLACES) do
+			row("Places", place[1], nil, "Teleport")
+				.Activated:Connect(function() visit(place) end)
+		end
+		for _, e in ipairs(EXTRAS) do
+			local b = row("Extra", e[1], e[2], "")
+			b.Activated:Connect(function() e[4](not e[3]()); refresh(win) end)
+			table.insert(win.refresh, function() b.Text = show(e[3]()) end)
+		end
+		local function filter()
+			local text, found = search.Text:lower():match("^%s*(.-)%s*$"), 0
+			for _, r in ipairs(rows) do
+				r[3].Visible = r[1] == micTab and r[2]:find(text, 1, true) ~= nil
+				if r[3].Visible then found += 1 end
+			end
+			none.Visible = found == 0
+			list.CanvasPosition = Vector2.zero
+			refresh(win)
+		end
+		table.insert(win.refresh, function() -- the chosen tab is filled in, also after you change the menu theme
+			for name, b in pairs(tabs) do
+				b.BackgroundColor3, b.TextColor3 = name == micTab and fg or bg, name == micTab and bg or fg
+			end
+		end)
+		for n, name in ipairs({"Places","Extra"}) do
+			tabs[name] = make("TextButton", {Size=UDim2.new(0.5,-9,0,28), Position=UDim2.new((n-1)*0.5, n == 1 and 6 or 3, 0, TOP+42), Text=name, TextSize=14}, frame)
+			tabs[name].Activated:Connect(function() micTab = name; filter() end)
+		end
+		search:GetPropertyChangedSignal("Text"):Connect(filter)
+		open.micup = win
+		Size.free("micup", frame, MW, MH, 260, 220)
+		paintMenu()
+		options["Menu corners"].set(options["Menu corners"].get())
+		filter()
+		if spots.micup then
+			local x, y = fit(frame, spots.micup[1], spots.micup[2])
+			frame.Position = UDim2.fromOffset(x, y)
+		end
+	end
+	-- The auto clicker (;autoclicker). The Auto clicker key (F6 by default) starts and stops it while its window is open;
+	-- closing the window stops it too. It never clicks on the bar's own windows, so you can always press Stop.
+	local Clicker = {}
+	;(function()
+		local usual = {h=0, m=0, s=0, ms=100, button="Left", kind="Single", forever=true, times=1, picked=false, x=0, y=0}
+		local cfg: any = table.clone(usual)
+		local BUTTONS = {Left=0, Right=1, Middle=2}
+		local mode, job, count, note = nil, 0, 0, "" -- mode: nil, "click", "record" or "play"; job goes up on every start and stop
+		local picking = false
+		local tape, tapeLength, tapeStart, down, lastMove, loop, more = {}, 0, 0, {}, 0, false, false -- the recording
+		local update -- redraws the window, if it is open
+		local vim, guiService = nil, game:GetService("GuiService")
+		pcall(function() vim = game:GetService("VirtualInputManager") end)
+
+		local function overBar(x, y) -- is this point on the command bar or one of its windows?
+			local inset = gui.IgnoreGuiInset and Vector2.zero or guiService:GetGuiInset()
+			x, y = x - inset.X, y - inset.Y
+			for _, o in ipairs(gui:GetChildren()) do
+				if o:IsA("GuiObject") and o.Visible and o ~= status then
+					local p, z = o.AbsolutePosition, o.AbsoluteSize
+					if x >= p.X and y >= p.Y and x <= p.X + z.X and y <= p.Y + z.Y then return true end
+				end
+			end
+			return false
+		end
+		local function send(button, isDown, x, y) -- errors if your executor has no way to click
+			if vim and pcall(function() vim:SendMouseButtonEvent(x, y, button, isDown, game, 0) end) then return end
+			local fns = button == 0 and {exec.mouse1press, exec.mouse1release} or button == 1 and {exec.mouse2press, exec.mouse2release} or {}
+			local fn = fns[isDown and 1 or 2] -- from your executor
+			if type(fn) ~= "function" then error("no way to click", 0) end
+			local at = UIS:GetMouseLocation()
+			if (math.abs(at.X - x) > 1 or math.abs(at.Y - y) > 1) and type(exec.mousemoveabs) == "function" then exec.mousemoveabs(x, y) end
+			fn()
+		end
+		local function sendKey(key, isDown) if vim then pcall(function() vim:SendKeyEvent(isDown, key, false, game) end) end end
+
+		local function stop(why)
+			local was = mode
+			mode, job, picking = nil, job + 1, false
+			if was == "record" then
+				tapeLength = os.clock() - tapeStart
+				for id, e in pairs(down) do -- let go of whatever was still held down
+					table.insert(tape, e.key and {t=tapeLength, key=e.key, down=false} or {t=tapeLength, button=e.button, down=false, x=e.x, y=e.y})
+				end
+				down = {}
+			end
+			note = why or ""
+			if update then update() end
+		end
+		local function begin(what)
+			stop()
+			mode, count = what, 0
+			if update then update() end
+			return job
+		end
+
+		local function interval() return math.max(cfg.h * 3600 + cfg.m * 60 + cfg.s + cfg.ms / 1000, 0.001) end
+		local function start()
+			local mine = begin("click")
+			task.spawn(function()
+				local nextAt, burst = os.clock(), 0
+				while job == mine do
+					local x, y = cfg.x, cfg.y
+					if not cfg.picked then
+						local at = UIS:GetMouseLocation()
+						x, y = at.X, at.Y
+					end
+					local blocked = overBar(x, y)
+					note = blocked and "waiting, mouse is on the menu" or ""
+					if blocked or os.clock() < nextAt or burst >= 10 then -- at most 10 clicks a frame
+						if blocked then nextAt = os.clock() end
+						burst = 0
+						RunService.Heartbeat:Wait()
+					else
+						local every, which, double = interval(), cfg.button, cfg.kind == "Double" -- these can change while the button is held
+						local ok = pcall(function()
+							for _ = 1, double and 2 or 1 do
+								send(BUTTONS[which], true, x, y)
+								if every >= 0.05 and not double then RunService.Heartbeat:Wait() end -- held for a frame, like a real click
+								send(BUTTONS[which], false, x, y)
+							end
+						end)
+						if not ok then
+							if job == mine then stop() end
+							return notify("Your executor can't do "..which:lower().." clicks")
+						end
+						if job ~= mine then return end -- stopped while the button was held: it is let go now, and that's all
+						count, burst = count + 1, burst + 1
+						if not cfg.forever and count >= cfg.times then return stop("done, "..count.." clicks") end
+						nextAt = math.max(nextAt + every, os.clock() - 0.1) -- catches up a little after a lag spike, not all of it
+					end
+				end
+				return nil
+			end)
+		end
+
+		---- Record & Playback: clicks, mouse movement and keys (not while typing), kept until you leave
+		local function record()
+			begin("record")
+			tape, tapeLength, tapeStart, down, lastMove = {}, 0, os.clock(), {}, 0
+		end
+		local function play()
+			if #tape == 0 then return notify("Nothing recorded yet") end
+			local mine = begin("play")
+			task.spawn(function()
+				local held = {}
+				repeat
+					local from = os.clock()
+					for _, e in ipairs(tape) do
+						while job == mine and os.clock() - from < e.t do RunService.Heartbeat:Wait() end
+						if job ~= mine then break end
+						if e.key then
+							sendKey(e.key, e.down)
+							held[e.key] = e.down and e or nil
+						elseif e.button then
+							if not overBar(e.x, e.y) or not e.down then
+								if not pcall(send, e.button, e.down, e.x, e.y) then
+									if job == mine then stop() end
+									notify("Your executor can't play back clicks")
+									break
+								end
+								held[e.button] = e.down and e or nil
+							end
+						elseif vim then
+							pcall(function() vim:SendMouseMoveEvent(e.x, e.y, game) end)
+						end
+					end
+					while job == mine and os.clock() - from < tapeLength do RunService.Heartbeat:Wait() end
+					if job == mine then count += 1; RunService.Heartbeat:Wait() end
+				until job ~= mine or not loop
+				for _, e in pairs(held) do -- stopped halfway: let go of everything
+					if e.key then sendKey(e.key, false) else pcall(send, e.button, false, e.x, e.y) end
+				end
+				if job == mine then stop("playback done") end
+			end)
+			return nil
+		end
+		local mouseButton = {[T.MouseButton1]=0, [T.MouseButton2]=1, [T.MouseButton3]=2}
+		track(UIS.InputBegan:Connect(function(i)
+			if not picking and mode ~= "record" then return end
+			local at = UIS:GetMouseLocation()
+			if picking and (i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch) then
+				if overBar(at.X, at.Y) then return end
+				picking = false
+				cfg.picked, cfg.x, cfg.y = true, math.floor(at.X), math.floor(at.Y)
+				if update then update() end
+				return
+			end
+			if mode ~= "record" or #tape > 20000 then return end
+			local t, button = os.clock() - tapeStart, mouseButton[i.UserInputType]
+			if button then
+				if overBar(at.X, at.Y) then return end
+				down[i.UserInputType] = {button=button, x=at.X, y=at.Y}
+				table.insert(tape, {t=t, button=button, down=true, x=at.X, y=at.Y})
+			elseif i.UserInputType == T.Keyboard and i.KeyCode ~= NONE and i.KeyCode ~= keys.Open and i.KeyCode ~= keys["Auto clicker"] and not isTyping() then
+				down[i.KeyCode] = {key=i.KeyCode}
+				table.insert(tape, {t=t, key=i.KeyCode, down=true})
+			end
+		end))
+		track(UIS.InputEnded:Connect(function(i)
+			if mode ~= "record" then return end
+			local id = mouseButton[i.UserInputType] and i.UserInputType or i.KeyCode
+			local e = down[id]
+			if not e then return end
+			down[id] = nil
+			local at = UIS:GetMouseLocation()
+			table.insert(tape, e.key and {t=os.clock() - tapeStart, key=e.key, down=false}
+				or {t=os.clock() - tapeStart, button=e.button, down=false, x=at.X, y=at.Y})
+		end))
+		track(UIS.InputChanged:Connect(function(i)
+			if mode ~= "record" or i.UserInputType ~= T.MouseMovement or #tape > 20000 then return end
+			local t = os.clock() - tapeStart
+			if t - lastMove < 1 / 30 then return end
+			lastMove = t
+			local at = UIS:GetMouseLocation()
+			if not overBar(at.X, at.Y) then table.insert(tape, {t=t, x=at.X, y=at.Y}) end
+		end))
+
+		Clicker.stop = stop
+		fly.clickerKey = function(typingNow) -- the Auto clicker key; true if it did something
+			if mode then stop(); return true end
+			if not open.clicker or typingNow then return false end
+			start()
+			return true
+		end
+		options["Auto clicker"] = { -- your settings, saved when they aren't the usual ones
+			get = function()
+				for k, v in pairs(usual) do if cfg[k] ~= v then return cfg end end
+				return nil
+			end,
+			set = function(v)
+				cfg = table.clone(usual)
+				if type(v) == "table" then
+					for k, d in pairs(usual) do if type(v[k]) == type(d) then cfg[k] = v[k] end end
+					if not BUTTONS[cfg.button] then cfg.button = "Left" end
+					if cfg.kind ~= "Double" then cfg.kind = "Single" end
+				end
+				if update then update() end
+			end,
+		}
+
+		Clicker.build = function()
+			local AW, SMALL, TALL = 440, 366, 446 -- TALL: with Record & Playback open
+			local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(AW, more and TALL or SMALL),
+				Position=UDim2.new(0.5, -AW/2, 0.5, -SMALL/2), Active=true}, gui)
+			local LEFT = Enum.TextXAlignment.Left
+			local head = make("TextLabel", {Size=UDim2.new(1,-TOP,0,TOP), Text="", TextSize=14, TextXAlignment=LEFT, Active=true}, frame)
+			make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
+				.Activated:Connect(function() close("clicker") end)
+			head.InputBegan:Connect(function(i)
+				if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+					drag = {id = "clicker", frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
+				end
+			end)
+			local function put(class, parent, x, y, w, h, text, props)
+				local p = {Position=UDim2.fromOffset(x, y), Size=UDim2.fromOffset(w, h), Text=text, TextSize=12}
+				for k, v in pairs(props or {}) do p[k] = v end
+				return make(class, p, parent)
+			end
+			local function label(parent, x, y, w, text)
+				return put("TextLabel", parent, x, y, w, 24, text, {BackgroundTransparency=1, BorderSizePixel=0, TextXAlignment=LEFT})
+			end
+			local function button(parent, x, y, w, h, text, fn, props)
+				local b = put("TextButton", parent, x, y, w, h, text, props)
+				b.Activated:Connect(function() fn(); update() end)
+				return b
+			end
+			local function groupBox(x, y, w, h, title) -- a box with its title in the border
+				local box = make("Frame", {Position=UDim2.fromOffset(x, y), Size=UDim2.fromOffset(w, h)}, frame)
+				put("TextLabel", box, 10, -8, #title * 7 + 8, 16, title, {BorderSizePixel=0, ZIndex=2})
+				return box
+			end
+			local draw = {} -- functions that show the current settings
+			local function numberBox(parent, x, y, w, key, max, after)
+				local b = put("TextBox", parent, x, y, w, 24, "", {ClearTextOnFocus=false, TextSize=13})
+				b.FocusLost:Connect(function()
+					local v = tonumber(b.Text)
+					if v and v == v then
+						cfg[key] = math.clamp(math.floor(v + 0.5), key == "times" and 1 or 0, max)
+						if after then after() end
+					end
+					update()
+				end)
+				table.insert(draw, function() if not b:IsFocused() then b.Text = tostring(cfg[key]) end end)
+			end
+			local function radio(parent, x, y, w, text, key, value) -- a round button, and its text (which works too)
+				local dot = button(parent, x, y + 5, 14, 14, "", function() cfg[key] = value end, {AutoButtonColor=false})
+				if text then
+					button(parent, x + 20, y, w, 24, text, function() cfg[key] = value end,
+						{BackgroundTransparency=1, BorderSizePixel=0, TextXAlignment=LEFT})
+				end
+				table.insert(draw, function()
+					dot.BackgroundColor3 = cfg[key] == value and fg or bg
+					dot:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
+				end)
+			end
+			local function choice(parent, x, y, w, key, list) -- click for the next one
+				local b = button(parent, x, y, w, 24, "", function() cfg[key] = list[(table.find(list, cfg[key]) or 0) % #list + 1] end)
+				table.insert(draw, function() b.Text = cfg[key].."  v" end)
+			end
+
+			local every = groupBox(8, TOP + 14, 424, 46, "Click interval")
+			local x = 10
+			for _, f in ipairs({{"h","hours",44,38,999}, {"m","mins",44,32,9999}, {"s","secs",44,32,99999}, {"ms","milliseconds",50,84,9999999}}) do
+				numberBox(every, x, 13, f[3], f[1], f[5])
+				label(every, x + f[3] + 5, 13, f[4], f[2])
+				x = x + f[3] + f[4] + 9
+			end
+
+			local how = groupBox(8, TOP + 76, 200, 78, "Click options")
+			label(how, 10, 13, 90, "Mouse button:")
+			choice(how, 102, 13, 88, "button", {"Left","Right","Middle"})
+			label(how, 10, 45, 90, "Click type:")
+			choice(how, 102, 45, 88, "kind", {"Single","Double"})
+
+			local again = groupBox(216, TOP + 76, 216, 78, "Click repeat")
+			radio(again, 10, 13, 42, "Repeat", "forever", false)
+			numberBox(again, 76, 13, 46, "times", 9999999, function() cfg.forever = false end)
+			button(again, 126, 13, 20, 24, "-", function() cfg.times, cfg.forever = math.max(cfg.times - 1, 1), false end, {TextSize=14})
+			button(again, 150, 13, 20, 24, "+", function() cfg.times, cfg.forever = cfg.times + 1, false end, {TextSize=14})
+			label(again, 175, 13, 38, "times")
+			radio(again, 10, 45, 150, "Repeat until stopped", "forever", true)
+
+			local where = groupBox(8, TOP + 170, 424, 46, "Cursor position")
+			radio(where, 10, 11, 112, "Current location", "picked", false)
+			radio(where, 148, 11, 0, nil, "picked", true)
+			local pickButton = button(where, 170, 11, 108, 24, "", function() local now = not picking; stop(); picking = now end)
+			label(where, 290, 11, 10, "X")
+			numberBox(where, 304, 11, 46, "x", 99999, function() cfg.picked = true end)
+			label(where, 358, 11, 10, "Y")
+			numberBox(where, 372, 11, 46, "y", 99999, function() cfg.picked = true end)
+
+			local startButton = button(frame, 8, TOP + 230, 208, 36, "", function() if not mode then start() end end, {TextSize=14})
+			local stopButton = button(frame, 224, TOP + 230, 208, 36, "", function() if mode then stop() end end, {TextSize=14})
+			local hotkey = button(frame, 8, TOP + 274, 208, 36, "", function()
+				rebinding = rebinding ~= "Auto clicker" and "Auto clicker" or nil -- clicking again cancels
+				refreshKeys()
+			end, {TextSize=14})
+			local moreButton = button(frame, 224, TOP + 274, 208, 36, "", function()
+				more = not more
+				frame.Size = UDim2.fromOffset(AW, more and TALL or SMALL)
+			end, {TextSize=14})
+
+			local tapeBox = groupBox(8, TOP + 326, 424, 74, "Record & Playback")
+			local recordButton = button(tapeBox, 10, 12, 95, 28, "", function() if mode == "record" then stop() else record() end end)
+			local playButton = button(tapeBox, 113, 12, 95, 28, "", function() if mode == "play" then stop() else play() end end)
+			local loopButton = button(tapeBox, 216, 12, 95, 28, "", function() loop = not loop end)
+			button(tapeBox, 319, 12, 95, 28, "Clear", function()
+				if mode == "record" or mode == "play" then stop() end
+				tape, tapeLength = {}, 0
+			end)
+			local tapeInfo = label(tapeBox, 10, 45, 404, "")
+
+			local win = {frame = frame, refresh = {}, closed = function() update = nil; stop() end}
+			table.insert(win.refresh, function()
+				for _, f in ipairs(draw) do f() end
+				local key = keys["Auto clicker"]
+				local hint = key ~= NONE and " ("..key.Name..")" or ""
+				local doing = mode == "click" and (note ~= "" and note or "clicking, "..count) or mode == "record" and "recording"
+					or mode == "play" and "playing" or picking and "click a spot" or note
+				head.Text = "  Auto Clicker"..(doing ~= "" and " - "..doing or "")
+				startButton.Text, stopButton.Text = "Start"..hint, "Stop"..hint
+				startButton.TextTransparency, stopButton.TextTransparency = mode and 0.6 or 0, mode and 0 or 0.6 -- the one you can't use is dimmed
+				hotkey.Text = rebinding == "Auto clicker" and "Press a key..." or "Hotkey setting"
+				pickButton.Text = picking and "Click a spot" or "Pick location"
+				moreButton.Text = more and "Hide recording" or "Record & Playback"
+				tapeBox.Visible = more
+				recordButton.Text = mode == "record" and "Stop" or "Record"
+				playButton.Text = mode == "play" and "Stop" or "Play"
+				loopButton.Text = "Loop: "..show(loop)
+				tapeInfo.Text = mode == "record" and string.format("Recording... %.1f s", os.clock() - tapeStart)
+					or #tape == 0 and "Nothing recorded yet" or string.format("Recorded %.1f s, %d actions", tapeLength, #tape)
+			end)
+			update = function() refresh(win) end
+			open.clicker = win
+			Size.window("clicker", frame, AW, SMALL)
+			paintMenu()
+			options["Menu corners"].set(options["Menu corners"].get())
+			if spots.clicker then
+				local sx, sy = fit(frame, spots.clicker[1], spots.clicker[2])
+				frame.Position = UDim2.fromOffset(sx, sy)
+			end
+			update()
+		end
+		gui.Destroying:Connect(function() update = nil; stop() end)
+	end)()
+	-- Spectating (;spectate, ;view): the camera stays on someone, also after they or you respawn, until you stop or they leave
+	local Watch = {}
+	;(function()
+		local target: any, update: any -- update redraws the window, if it is open
+		local friends: any = {} -- [UserId] = true or false, once Roblox has answered
+		local tab = "All"
+		local function subject(h)
+			local cam = workspace.CurrentCamera
+			if cam and h and cam.CameraSubject ~= h then cam.CameraSubject = h end
+		end
+		local function theirs() return target and target.Character and target.Character:FindFirstChildOfClass("Humanoid") end
+		local function stop()
+			if not target then return end
+			target = nil
+			subject(hum())
+			if update then update() end
+		end
+		local function start(p)
+			if p == player then return stop() end
+			if freecam.on then freecam.set(false) end -- it holds the camera itself
+			sitState.spectating = false
+			target = p
+			subject(theirs())
+			if update then update() end
+			return nil
+		end
+		HeadSit.unwatch = stop -- for everything else that moves the camera
+		HeadSit.watch = start
+		local wait = 0
+		track(RunService.Heartbeat:Connect(timed("Spectate", function(dt)
+			wait = wait + (dt or 0)
+			if not target or wait < 0.15 then return end
+			wait = 0
+			if freecam.on then return end
+			subject(theirs()) -- someone respawned: the game put the camera back
+		end)))
+		track(Players.PlayerRemoving:Connect(function(p)
+			if p == target then
+				stop()
+				notify(p.DisplayName.." left - stopped spectating")
+			end
+		end))
+		gui.Destroying:Connect(function() update = nil; stop() end)
+
+		Watch.start, Watch.stop = start, stop
+		Watch.build = function()
+			local VW, VH = 290, 440
+			local LEFT = Enum.TextXAlignment.Left
+			local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(VW, VH), Position=UDim2.new(0, 12, 0.5, -VH/2), Active=true}, gui)
+			local head = make("TextLabel", {Size=UDim2.new(1,-TOP*2,0,TOP), Text="  Spectate", TextSize=14, TextXAlignment=LEFT, Active=true}, frame)
+			local fold = make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP*2,0,0), Text="-", TextSize=14}, frame)
+			make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
+				.Activated:Connect(function() close("spectate") end)
+			head.InputBegan:Connect(function(i)
+				if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+					drag = {id = "spectate", frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
+				end
+			end)
+			local body = make("Frame", {Size=UDim2.new(1,0,1,-TOP), Position=UDim2.fromOffset(0,TOP), BackgroundTransparency=1, BorderSizePixel=0}, frame)
+			local function text(parent, position, size, words, textSize, props)
+				local p = {Position=position, Size=size, Text=words, TextSize=textSize, BackgroundTransparency=1, BorderSizePixel=0,
+					TextXAlignment=LEFT, TextTruncate=Enum.TextTruncate.AtEnd}
+				for k, v in pairs(props or {}) do p[k] = v end
+				return make("TextLabel", p, parent)
+			end
+			local function picture(parent, x, y, size)
+				return make("ImageLabel", {Position=UDim2.fromOffset(x,y), Size=UDim2.fromOffset(size,size), Image=""}, parent)
+			end
+			local function face(p) return "rbxthumb://type=AvatarHeadShot&id="..p.UserId.."&w=48&h=48" end
+
+			text(body, UDim2.fromOffset(8,5), UDim2.new(1,-16,0,16), "NOW SPECTATING", 11, {TextTransparency=0.35})
+			local card = make("Frame", {Position=UDim2.fromOffset(8,24), Size=UDim2.new(1,-16,0,50)}, body)
+			local nowFace = picture(card, 7, 7, 36)
+			local nowName = text(card, UDim2.fromOffset(52,6), UDim2.new(1,-124,0,20), "", 15)
+			local nowUnder = text(card, UDim2.fromOffset(52,27), UDim2.new(1,-124,0,16), "", 11, {TextTransparency=0.35})
+			local before = make("TextButton", {Position=UDim2.new(1,-66,0,10), Size=UDim2.fromOffset(28,30), Text="<", TextSize=14}, card)
+			local after = make("TextButton", {Position=UDim2.new(1,-34,0,10), Size=UDim2.fromOffset(28,30), Text=">", TextSize=14}, card)
+
+			text(body, UDim2.fromOffset(8,80), UDim2.new(0.5,-8,0,16), "PLAYERS", 11, {TextTransparency=0.35})
+			local online = text(body, UDim2.new(0.5,0,0,80), UDim2.new(0.5,-8,0,16), "", 11, {TextTransparency=0.35, TextXAlignment=Enum.TextXAlignment.Right})
+			local search = make("TextBox", {Position=UDim2.fromOffset(8,100), Size=UDim2.new(1,-16,0,30), Text="", PlaceholderText="Search name or display name",
+				PlaceholderColor3=GRAY, ClearTextOnFocus=false, TextSize=12}, body)
+			local tabs: any = {}
+			for n, name in ipairs({"All","Friends"}) do
+				tabs[name] = make("TextButton", {Size=UDim2.new(0.5,-11,0,26), Position=UDim2.new((n-1)*0.5, n == 1 and 8 or 3, 0, 136), Text=name, TextSize=13}, body)
+			end
+			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,168), Size=UDim2.new(1,-16,1,-232), BorderSizePixel=0,
+				CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=6}, body)
+			make("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, list)
+			make("UIPadding", {PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,2), PaddingLeft=UDim.new(0,2), PaddingRight=UDim.new(0,10)}, list)
+			local none = make("TextLabel", {Size=UDim2.new(1,0,0,30), LayoutOrder=1000000, BorderSizePixel=0, Text="", TextSize=13}, list)
+			local stopButton = make("TextButton", {Position=UDim2.new(0,8,1,-58), Size=UDim2.new(1,-16,0,34), Text="Stop Spectating", TextSize=14}, body)
+
+			local win = {frame = frame, refresh = {}}
+			local rows: any, order: any = {}, {} -- rows[player] = its button; order = everyone but you, by name
+			local alive = true
+			local function filter() -- shows the rows that fit the tab and the search
+				local words = search.Text:lower():match("^%s*(.-)%s*$")
+				local found, mine = 0, 0
+				for _, p in ipairs(order) do
+					local friend = friends[p.UserId] == true
+					if friend then mine += 1 end
+					local fits = (tab == "All" or friend) and (p.Name:lower():find(words, 1, true) or p.DisplayName:lower():find(words, 1, true)) ~= nil
+					rows[p].Visible = fits
+					if fits then found += 1 end
+				end
+				none.Visible = found == 0
+				none.Text = words ~= "" and "Nobody found" or tab == "Friends" and "No friends here" or "Nobody else is here"
+				tabs.All.Text, tabs.Friends.Text = "All ("..#order..")", "Friends ("..mine..")"
+				online.Text = (#order + 1).." online"
+			end
+			local function paintRow(b)
+				b.BackgroundColor3 = bg
+				for _, o in ipairs(b:GetDescendants()) do
+					if o:IsA("TextLabel") then o.TextColor3 = fg elseif o:IsA("UIStroke") then o.Color = fg elseif o:IsA("ImageLabel") then o.BackgroundColor3 = bg end
+				end
+			end
+			local function sync(leaving) -- rows for everyone in the server
+				if not alive then return end
+				order = {}
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= player and p ~= leaving then table.insert(order, p) end
+				end
+				table.sort(order, function(a, b)
+					local x, y = a.DisplayName:lower(), b.DisplayName:lower()
+					if x == y then return a.UserId < b.UserId end
+					return x < y
+				end)
+				local here = {}
+				for n, p in ipairs(order) do
+					here[p] = true
+					local b = rows[p]
+					if not b then
+						b = make("TextButton", {Size=UDim2.new(1,0,0,42), Text="", AutoButtonColor=false}, list)
+						picture(b, 6, 5, 32).Image = face(p)
+						text(b, UDim2.fromOffset(46,4), UDim2.new(1,-70,0,18), p.DisplayName, 14)
+						text(b, UDim2.fromOffset(46,22), UDim2.new(1,-70,0,15), "@"..p.Name, 11, {TextTransparency=0.35})
+						text(b, UDim2.new(1,-22,0,0), UDim2.new(0,16,1,0), ">", 14)
+						b.Activated:Connect(function() if target == p then stop() else start(p) end end)
+						paintRow(b)
+						rows[p] = b
+					end
+					b.LayoutOrder = n
+				end
+				for p, b in pairs(rows) do
+					if not here[p] then b:Destroy(); rows[p] = nil end
+				end
+				filter()
+			end
+			local function askFriends() -- one at a time: Roblox takes a moment for each
+				for _, p in ipairs(Players:GetPlayers()) do
+					if not alive then return end
+					if p ~= player and friends[p.UserId] == nil then
+						local ok, yes = pcall(function() return player:IsFriendsWithAsync(p.UserId) end)
+						if ok then friends[p.UserId] = yes == true end
+						if yes == true and ok and alive then filter() end
+					end
+				end
+			end
+			local function step(by) -- the next or previous one in the list you see
+				local shown = {}
+				for _, p in ipairs(order) do if rows[p].Visible then table.insert(shown, p) end end
+				if #shown == 0 then return end
+				local at = target and table.find(shown, target)
+				start(shown[at and (at - 1 + by) % #shown + 1 or by > 0 and 1 or #shown])
+			end
+			before.Activated:Connect(function() step(-1) end)
+			after.Activated:Connect(function() step(1) end)
+			stopButton.Activated:Connect(stop)
+			for name, b in pairs(tabs) do
+				b.Activated:Connect(function() tab = name; list.CanvasPosition = Vector2.zero; filter(); refresh(win) end)
+			end
+			search:GetPropertyChangedSignal("Text"):Connect(function() list.CanvasPosition = Vector2.zero; filter() end)
+
+			local round = UDim.new(1, 0)
+			table.insert(win.refresh, function()
+				nowName.Text = target and target.DisplayName or "Nobody"
+				nowUnder.Text = not target and "Pick a player below" or theirs() and "@"..target.Name or "Respawning or too far away"
+				nowFace.Image = target and face(target) or ""
+				stopButton.TextTransparency = target and 0 or 0.6
+				for name, b in pairs(tabs) do
+					b.BackgroundColor3, b.TextColor3 = name == tab and fg or bg, name == tab and bg or fg
+				end
+				nowFace:FindFirstChildOfClass("UICorner").CornerRadius = round
+				for p, b in pairs(rows) do
+					b:FindFirstChildOfClass("ImageLabel"):FindFirstChildOfClass("UICorner").CornerRadius = round
+					b:FindFirstChildOfClass("UIStroke").Thickness = p == target and 3 or 1 -- a thick border: this one
+				end
+			end)
+			local joined = Players.PlayerAdded:Connect(function() sync(); askFriends() end)
+			local left = Players.PlayerRemoving:Connect(function(p) sync(p) end)
+			win.closed = function()
+				alive, update = false, nil
+				joined:Disconnect(); left:Disconnect()
+				stop()
+			end
+			update = function() refresh(win) end
+			open.spectate = win
+			local grip = Size.free("spectate", frame, VW, VH, 240, 340)
+			local resize = Size.live.spectate
+			local function setFold(on) -- folded: only the title
+				body.Visible, grip.Visible = not on, not on
+				fold.Text = on and "+" or "-"
+				if on then frame.Size = UDim2.fromOffset(frame.Size.X.Offset, TOP) else resize() end
+			end
+			Size.live.spectate = function() setFold(false) end
+			fold.Activated:Connect(function() setFold(body.Visible) end)
+			sync()
+			paintMenu()
+			options["Menu corners"].set(options["Menu corners"].get())
+			if spots.spectate then
+				local x, y = fit(frame, spots.spectate[1], spots.spectate[2])
+				frame.Position = UDim2.fromOffset(x, y)
+			end
+			update()
+			task.spawn(askFriends)
+		end
+	end)()
 	local function openWindow(id)
-		if open[id] and open[id].frame.Parent then return refresh(open[id]) end
+		if open[id] and open[id].frame.Parent then
+			return refresh(open[id])
+		end
 		open[id] = nil
-		if id == "executor" then buildExecutor() else build(id) end
+		if id == "fly" then fly.windowOpen = false end
+		if id == "executor" then buildExecutor() elseif id == "cfspeed" then buildCfSpeed() elseif id == "micup" then buildMicUp() elseif id == "clicker" then Clicker.build() elseif id == "spectate" then Watch.build() else build(id) end
+		return nil
 	end
 
 	track(RunService.RenderStepped:Connect(timed("FPS counter", function(dt)
@@ -4975,16 +6407,50 @@ end)()
 	group = "Menus and players"
 	add("fps", "fps - live FPS, ping and players window", function() openWindow("fps") end)
 	group = "Movement"
-	add("guicfspeed", "guicfspeed <n> - the CFrame speed window (a number also turns cfspeed on)", function(a)
-		if tonumber(a) then commands.cfspeed(a) end
+	add("guicfspeed", "guicfspeed <n> - open or close the CFrame speed window (a number also turns cfspeed on)", function(a)
+		if tonumber(a) then
+			commands.cfspeed(a)
+		elseif open.cfspeed then -- typed again: closes it (your speed stays as it is)
+			return close("cfspeed")
+		end
 		openWindow("cfspeed")
+		return nil
 	end)
+	add("unguicfspeed", "unguicfspeed - close the CFrame speed window", function() close("cfspeed") end)
+	group = "Teleport"
+	add("micup", "micup <place> - Mic Up teleports window (with a place: goes straight there)", function(...)
+		local text = table.concat({...}, " "):lower()
+		if text == "" then return openWindow("micup") end
+		for pass = 1, 2 do -- names that start with it first, then names that contain it
+			for _, place in ipairs(PLACES) do
+				local at = place[1]:lower():find(text, 1, true)
+				if at and (at == 1 or pass == 2) then return visit(place) end
+			end
+		end
+		notify("No place called that - see ;micup")
+		return nil
+	end)
+	add("unmicup", "unmicup - close the Mic Up window", function() close("micup") end)
 	group = "Menus and players"
 	add("unfps", "unfps - close the FPS window", function() close("fps") end)
+	add("unspeed", "unspeed - close the speed window", function() close("movement") end)
 	add("executor", "executor - a window to run your own Lua", function() openWindow("executor") end)
 	add("exec", "exec - same as executor", function() openWindow("executor") end)
+	add("spectate", "spectate <name> - spectate window (with a name: watches them right away)", function(...)
+		local name = table.concat({...}, " ")
+		if name ~= "" then
+			local p = find(name)
+			if not p then return notify("Player not found") end
+			Watch.start(p)
+		end
+		openWindow("spectate")
+		return nil
+	end)
+	add("unspectate", "unspectate - camera back to you, and close the window", function() Watch.stop(); close("spectate") end)
+	add("autoclicker", "autoclicker - auto clicker window (F6 starts and stops it)", function() openWindow("clicker") end)
+	add("unautoclicker", "unautoclicker - stop the auto clicker and close it", function() Clicker.stop(); close("clicker") end)
 	add("closewindows", "closewindows - close every command window", function()
-		for id in pairs(open) do close(id) end
+		for id in pairs(open) do if id ~= "movement" then close(id) end end -- the speed window stays until ;unspeed
 	end)
 	-- typing one of these opens its window too (not from auto exec, and not with Command windows off)
 	for name, id in pairs(opens) do
@@ -4999,7 +6465,7 @@ end)()
 
 	option(optPage, 13, "Command windows", {"On","Off"}, function(v)
 		windowsOn = v == "On"
-		if not windowsOn then for id in pairs(open) do if id ~= "fps" and id ~= "executor" then close(id) end end end
+		if not windowsOn then for id in pairs(open) do if id ~= "fps" and id ~= "executor" and id ~= "movement" and id ~= "micup" and id ~= "clicker" and id ~= "spectate" then close(id) end end end
 	end)
 	options["Fly boost"] = { -- saved when it isn't the usual 1.5
 		get = function() return fly.boost ~= 1.5 and fly.boost or nil end,
@@ -5018,7 +6484,7 @@ end)()
 			spots = {}
 			if type(v) ~= "table" then return end
 			for id, xy in pairs(v) do
-				if (defs[id] or id == "executor") and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then spots[id] = {tonumber(xy[1]), tonumber(xy[2])} end
+				if (defs[id] or id == "executor" or id == "cfspeed" or id == "micup" or id == "clicker" or id == "spectate") and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then spots[id] = {tonumber(xy[1]), tonumber(xy[2])} end
 			end
 		end,
 	}
@@ -5032,16 +6498,17 @@ end)()
 	local function showResult(lines) -- a window with the result; stays until you close it
 		if panel then panel:Destroy() end
 		local W, LINE = 460, 20
-		panel = make("Frame", {Name="LagCheck", Size=UDim2.fromOffset(W, 34 + #lines * LINE + 8),
+		panel = make("Frame", {Name="LagCheck", Size=UDim2.fromOffset(W, 34 + #lines * LINE + 22),
 			Position=UDim2.new(0.5, -W/2, 0, 70), Active=true}, gui)
 		make("TextLabel", {Size=UDim2.new(1,-26,0,26), Text="  Lag check", TextSize=14,
 			TextXAlignment=Enum.TextXAlignment.Left}, panel)
 		make("TextButton", {Size=UDim2.fromOffset(26,26), Position=UDim2.new(1,-26,0,0), Text="X", TextSize=14}, panel)
-			.Activated:Connect(function() panel:Destroy(); panel = nil end)
+			.Activated:Connect(function() panel:Destroy(); panel, Size.live.lagcheck = nil, nil end)
 		for i, text in ipairs(lines) do
 			make("TextLabel", {Size=UDim2.new(1,-16,0,LINE), Position=UDim2.fromOffset(8, 30 + (i - 1) * LINE), BorderSizePixel=0,
 				TextSize=13, TextXAlignment=Enum.TextXAlignment.Left, TextTruncate=Enum.TextTruncate.AtEnd, Text=text}, panel)
 		end
+		Size.window("lagcheck", panel, W, 34 + #lines * LINE + 22)
 		paintMenu() -- your menu theme
 		options["Menu corners"].set(options["Menu corners"].get())
 	end
@@ -5099,7 +6566,7 @@ end)()
 				"The bar: "..string.format("%.2f", total).." ms of each frame ("..share.."%)",
 			}
 			for i = 1, math.min(6, #list) do
-				if list[i][2] >= 0.005 then table.insert(lines, "   "..list[i][1]..": "..string.format("%.2f", list[i][2]).." ms") end
+				if list[i][2] >= 0.005 then table.insert(lines, "   "..list[i][1]..": "..string.format("%.2f", tonumber(list[i][2]) or 0).." ms") end
 			end
 			table.insert(lines, "Highlights showing: "..highlights.."   Name tags: "..tags)
 			if highlights >= 8 then
@@ -5113,18 +6580,288 @@ end)()
 			end
 			showResult(lines)
 			notify("Lag check done - "..fps.." FPS, the bar uses "..share.."% (full list in F9)")
+			return nil
 		end)
+		return nil
+	end)
+end)()
+
+---------------- More commands: going back, waypoints, air walk, joins, timer ----------------
+;(function() -- a function so its locals don't count against the 200 the main script may have
+	local function alive() -- your humanoid and root, or nothing
+		local h, r = hum(), root()
+		if h and r and h.Health > 0 then return h, r end
+		return nil
+	end
+	local function goTo(cf) -- true if you were moved
+		local h, r = alive()
+		if not h then return notify("You need to be alive for that") end
+		unsit() -- off someone's head
+		if h.SeatPart then -- out of a car or chair first, or it comes along
+			h.Sit = false
+			task.wait()
+			if root() ~= r then return end
+		end
+		r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+		char():PivotTo(cf)
+		return true
+	end
+
+	---- ;back: remembers where you were before the last teleport (yours or the game's) or death
+	local backTo, last, ground, body, settled, sat = nil, nil, nil, nil, 0, false
+	track(RunService.Heartbeat:Connect(timed("Back (where you were)", function(dt)
+		local h, r = alive()
+		if not h then return end
+		if r ~= body then -- a new body: you died or were respawned
+			if body then backTo = ground or backTo end
+			body, last, ground, settled = r, nil, nil, os.clock() + 2 -- the game still moves you to the spawn now
+		end
+		if os.clock() < fakeFlingUntil then last = nil; return end -- ;fakeout and ;fakefling bring you back themselves
+		local cf = r.CFrame
+		local sitting = sitState.active and sat -- riding someone's head: every move is theirs
+		sat = sitState.active
+		if last and not sitting and os.clock() > settled
+			and (cf.Position - last.Position).Magnitude > math.max(25, 600 * (dt or 0)) then backTo = last end
+		last = cf
+		if h.FloorMaterial ~= Enum.Material.Air then ground = cf end
+	end)))
+
+	---- ;glide: slides over to someone instead of teleporting
+	local gliding
+	local function stopGlide() if gliding then gliding:Disconnect(); gliding = nil end end
+	local function glide(p)
+		stopGlide()
+		unsit()
+		local _, mine = alive()
+		local giveUp = os.clock() + 60
+		local conn
+		conn = RunService.Heartbeat:Connect(function(dt)
+			local _, r = alive()
+			local them = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			if not r or r ~= mine or not them or os.clock() > giveUp then return stopGlide() end
+			local gap = them.Position - r.Position
+			r.AssemblyLinearVelocity = Vector3.zero
+			if gap.Magnitude < 5 then return stopGlide() end
+			r.CFrame = r.CFrame + gap.Unit * math.min(80 * dt, gap.Magnitude - 4)
+			return nil
+		end)
+		gliding = conn
+	end
+
+	---- ;airwalk: an invisible floor under your feet. It only ever goes up with you; hold Q to sink.
+	local AIR_FLOOR = Enum.Material.ForceField -- so your own floor can be told from a real one
+	local air -- {part, conn, level}
+	local function stopAir()
+		if not air then return end
+		air.conn:Disconnect()
+		air.part:Destroy()
+		air = nil
+	end
+	local function feet(h, r)
+		return r.Position.Y - r.Size.Y / 2 - (h.RigType == Enum.HumanoidRigType.R6 and 2 or h.HipHeight)
+	end
+	local function startAir()
+		stopAir()
+		local h, r = alive()
+		if not h then return notify("You need to be alive for that") end
+		local part = Instance.new("Part")
+		part.Name, part.Anchored, part.Transparency, part.Material = "CommandBarAirWalk", true, 1, AIR_FLOOR
+		part.Size, part.CastShadow, part.CanTouch = Vector3.new(8, 1, 8), false, false
+		air = {part = part, level = feet(h, r)}
+		local rising = false
+		local function step(dt)
+			local h, r = alive()
+			if not h then return end
+			local y, up = feet(h, r), r.AssemblyLinearVelocity.Y
+			if h.FloorMaterial ~= Enum.Material.Air and h.FloorMaterial ~= AIR_FLOOR then
+				air.level = math.max(air.level, y) -- walking up a real hill
+			elseif rising and up <= 0 and y > air.level then
+				air.level = y -- the top of a jump: stand here
+			end
+			rising = up > 1
+			if UIS:IsKeyDown(Enum.KeyCode.Q) and not UIS:GetFocusedTextBox() then air.level = air.level - 25 * dt end
+			part.CFrame = CFrame.new(r.Position.X, air.level - 0.5, r.Position.Z)
+		end
+		air.conn = RunService.PreSimulation:Connect(timed("Air walk", step))
+		step(0)
+		part.Parent = workspace
+		return nil
+	end
+
+	---- ;autojump: jumps by itself while you walk
+	local autoJump = false
+	track(RunService.Heartbeat:Connect(timed("Auto jump", function()
+		if not autoJump or flying then return end
+		local h = alive()
+		if h and h.MoveDirection.Magnitude > 0 and h.FloorMaterial ~= Enum.Material.Air then h.Jump = true end
+	end)))
+
+	---- ;joins: says who joins and leaves
+	local joins = {}
+	local function stopJoins()
+		for _, c in ipairs(joins) do c:Disconnect() end
+		joins = {}
+	end
+	local function both(p) return p.DisplayName == p.Name and p.Name or p.DisplayName.." (@"..p.Name..")" end
+
+	local timer = 0 -- goes up when a timer is replaced, so the old one stays quiet
+	tabResets["Movement"] = (function(old) return function() old(); stopAir(); autoJump = false; stopGlide() end end)(tabResets["Movement"])
+	gui.Destroying:Connect(function()
+		stopAir(); stopGlide(); stopJoins()
+		autoJump, timer = false, timer + 1
+	end)
+
+	group = "Teleport"
+	add("back", "back - where you were before you last teleported or died", function()
+		if not backTo then return notify("Nowhere to go back to yet") end
+		if goTo(backTo) then notify("Back - type it again to return") end
+		return nil
+	end)
+	add("up", "up <n> - teleport up that many studs (50 if you don't say)", function(a)
+		local r = root()
+		goTo(r.CFrame + Vector3.new(0, num(a, 50), 0))
+	end)
+	add("spawn", "spawn - teleport to the spawn", function()
+		local pad = player.RespawnLocation or workspace:FindFirstChildWhichIsA("SpawnLocation", true)
+		if not pad then return notify("This game has no normal spawn") end
+		goTo(pad.CFrame + Vector3.new(0, 4, 0))
+		return nil
+	end)
+	add("topos", "topos <x> <y> <z> - teleport to coordinates", function(...)
+		local n = {}
+		for v in table.concat({...}, " "):gmatch("%-?%d+%.?%d*") do table.insert(n, tonumber(v)) end
+		if #n < 3 then return notify("Like this: ;topos 10 50 -20") end
+		goTo(CFrame.new(n[1], n[2], n[3]))
+		return nil
+	end)
+	add("glide", "glide <player> - slide over to them", function(...)
+		local p = find(table.concat({...}, " "))
+		if not p then return notify("Player not found") end
+		glide(p)
+		notify("Gliding to "..p.DisplayName)
+		return nil
+	end)
+	add("unglide", "unglide - stop gliding", stopGlide)
+
+	local points = _G.CommandBarPoints or {} -- kept when you run the script again, gone when you leave
+	_G.CommandBarPoints = points
+	add("setwp", "setwp <name> - save this spot under a name", function(...)
+		local name = table.concat({...}, " "):lower()
+		if name == "" then return notify("Give it a name, like ;setwp base") end
+		points[name] = root().CFrame
+		notify("Saved waypoint "..name)
+		return nil
+	end)
+	add("wp", "wp <name> - teleport to a saved spot", function(...)
+		local name = table.concat({...}, " "):lower()
+		if not points[name] then return notify("No waypoint called that - see ;wps") end
+		goTo(points[name])
+		return nil
+	end)
+	add("wps", "wps - list your saved spots", function()
+		local names = {}
+		for name in pairs(points) do table.insert(names, name) end
+		table.sort(names)
+		notify(#names > 0 and table.concat(names, ", ") or "No waypoints yet - save one with ;setwp")
+	end)
+	add("delwp", "delwp <name> - delete a saved spot", function(...)
+		local name = table.concat({...}, " "):lower()
+		notify(points[name] and "Deleted "..name or "No waypoint called that")
+		points[name] = nil
+	end)
+
+	group = "Movement"
+	add("airwalk", "airwalk - walk on air (jump to go higher, hold Q to go down)", function()
+		startAir()
+		if air then notify("Air walk on - jump to go higher, hold Q to go down") end
+	end)
+	add("unairwalk", "unairwalk - stop walking on air", function() stopAir(); notify("Air walk off") end)
+	add("autojump", "autojump - jump by itself while you walk", function() autoJump = true; notify("Auto jump on") end)
+	add("unautojump", "unautojump - stop auto jump", function() autoJump = false; notify("Auto jump off") end)
+	add("refresh", "refresh - respawn and come back to this spot", function()
+		local h, r = alive()
+		if not h then return notify("You need to be alive for that") end
+		unsit()
+		local spot, conn = r.CFrame, nil
+		conn = player.CharacterAdded:Connect(function(new)
+			conn:Disconnect()
+			if not new:WaitForChild("HumanoidRootPart", 10) then return end
+			task.wait(0.4) -- the game puts you on the spawn first
+			if gui.Parent and char() == new then new:PivotTo(spot) end
+		end)
+		h.Health = 0
+		return nil
+	end)
+
+	group = "Menus and players"
+	add("joins", "joins - says who joins and leaves", function()
+		stopJoins()
+		joins = {
+			Players.PlayerAdded:Connect(function(p) notify(both(p).." joined") end),
+			Players.PlayerRemoving:Connect(function(p) notify(both(p).." left") end),
+		}
+		notify("Join messages on")
+	end)
+	add("unjoins", "unjoins - stop the join messages", function() stopJoins(); notify("Join messages off") end)
+	add("friends", "friends - your friends in this server", function()
+		local names = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player then
+				local ok, yes = pcall(function() return player:IsFriendsWithAsync(p.UserId) end)
+				if ok and yes then table.insert(names, p.DisplayName) end
+			end
+		end
+		notify(#names > 0 and "Friends here: "..table.concat(names, ", ") or "No friends in this server")
+	end)
+	add("uptime", "uptime - how long you've been in this server", function()
+		local m = math.floor(workspace.DistributedGameTime / 60)
+		notify("Here for "..(m >= 60 and math.floor(m / 60).." h " or "")..(m % 60).." min")
+	end)
+	add("timer", "timer <minutes> - reminds you when it's over (0 cancels)", function(a)
+		local n = tonumber(a)
+		if not n then return notify("Like this: ;timer 10") end
+		timer = timer + 1
+		if n <= 0 then return notify("Timer cancelled") end
+		local mine = timer
+		notify("Timer set: "..n.." min")
+		task.delay(n * 60, function()
+			if timer ~= mine then return end
+			print("[CommandBar] Timer: "..n.." min are over")
+			for _ = 1, 4 do -- a message only stays 3 seconds
+				if timer ~= mine then return end
+				notify("Timer: "..n.." min are over!")
+				task.wait(2.5)
+			end
+		end)
+		return nil
+	end)
+	add("volume", "volume <0-10> - Roblox's volume", function(a)
+		local n = tonumber(a)
+		if not n then return notify("Like this: ;volume 5") end
+		n = math.clamp(n, 0, 10)
+		local ok = pcall(function() UserSettings():GetService("UserGameSettings").MasterVolume = n / 10 end)
+		notify(ok and "Volume: "..n or "Your executor can't change the volume")
+		return nil
+	end)
+	add("fpscap", "fpscap <n> - highest FPS (0 = no limit)", function(a)
+		local n = tonumber(a)
+		if not n then return notify("Like this: ;fpscap 120") end
+		if type(exec.setfpscap) ~= "function" then return notify("Your executor can't change the FPS cap") end
+		n = n <= 0 and 0 or math.max(n, 15)
+		exec.setfpscap(n)
+		notify(n == 0 and "FPS cap off" or "FPS cap: "..n)
+		return nil
 	end)
 end)()
 
 ---------------- Sections ----------------
 for title, names in pairs({
-	["Menus and players"] = "help settings customize theme tp view unview follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec antivcb fps unfps closewindows antiafk unantiafk executor exec lagcheck",
-	["ESP"] = "esp unesp chams unchams espoutline unespoutline espnames unespnames esphealth unesphealth esptransparent unesptransparent hide unhide permhide unpermhide permmute unpermmute permlist locate unlocate mm2 mm2esp unmm2esp mm2gun unmm2gun mm2roles",
-	["Movement"] = "speed cfspeed uncfspeed guicfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit unsit infjump uninfjump fakefling stareat unstare leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
-	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp",
-	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset",
-	["Camera and screen"] = "ctrllock unctrllock shiftlock unshiftlock fov zoom firstperson thirdperson hideui showui freecam unfreecam fc unfc",
+	["Menus and players"] = "help settings customize theme tp view unview spectate unspectate follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec antivcb fps unfps closewindows antiafk unantiafk executor exec lagcheck joins unjoins friends uptime timer volume fpscap autoclicker unautoclicker",
+	["ESP"] = "esp unesp espteam unespteam chams unchams espoutline unespoutline espnames unespnames esphealth unesphealth esptransparent unesptransparent hide unhide permhide unpermhide permmute unpermmute permlist locate unlocate mm2 mm2esp unmm2esp mm2gun unmm2gun mm2roles",
+	["Movement"] = "speed unspeed cfspeed uncfspeed guicfspeed unguicfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit unsit infjump uninfjump fakefling fakeout airwalk unairwalk autojump unautojump refresh stareat unstare leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
+	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp back up spawn topos glide unglide setwp wp wps delwp micup unmicup",
+	["Head sit"] = "headsit hs unheadsit uhs rehs hsnext hsprev hsview hsauto hsoffset hslead",
+	["Camera and screen"] = "ctrllock unctrllock shiftlock unshiftlock enableshiftlock fov zoom firstperson thirdperson hideui showui freecam unfreecam fc unfc fixcam restorecam",
 	["World"] = "infbaseplate uninfbaseplate simplegrass unsimplegrass baseplate unbaseplate lowgfx unlowgfx time day night bright dark fog nofog infvoid uninfvoid antivoid unantivoid xray unxray",
 	["Effects"] = "fire smoke sparkles pointlight unfx ghost unghost restore",
 }) do
@@ -5169,10 +6906,11 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 ;(function()
 	local MAX, HEIGHT, GAP = 6, 24, 6
 	local names = {}
-	for name in pairs(commands) do table.insert(names, name) end
+	for name in pairs(commands) do if labels[name] then table.insert(names, name) end end -- aliases have no label, so they are not offered
 	table.sort(names)
 	local list = make("Frame", {Visible=false}, bar) -- inside the bar, so it moves and hides with it
 	local listStroke = list:FindFirstChildOfClass("UIStroke")
+	local chosen = false -- you moved through the list with the arrow keys
 	local buttons, matches, selected = {}, {}, 1 -- each match: text = what is shown, fill = what picking it types
 	local shownFor
 
@@ -5213,8 +6951,78 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 		end
 		if #matches == 0 then matches[1] = {text="No player found"} end
 	end
+	---- Similar commands, for a typo or a word from the description. These have guess = true: Enter fills them in and waits.
+	local about = {} -- name -> its description as " word word word"
+	for _, name in ipairs(names) do
+		about[name] = " "..(labels[name].usage:match(" %- (.*)$") or ""):lower():gsub("[^%w]+", " ")
+	end
+	local COMMON = {the=true, you=true, your=true, ["and"]=true, ["for"]=true, off=true, with=true, that=true, them=true, are=true, its=true, say=true}
+	local OTHER_WORDS = { -- what people call it -> commands (any that don't exist are skipped)
+		watch="spectate view", teleport="tp goto spawn topos", ["goto"]="tp", bring="tp", invisible="ghost", wallhack="esp xray", wall="noclip xray",
+		respawn="reset refresh", die="reset", kill="reset", leave="rejoin serverhop", server="serverhop rejoin", afk="antiafk", friend="friends",
+		location="coords savepos setwp", position="coords savepos setwp", save="savepos setwp", waypoint="setwp wp wps", clicker="autoclicker",
+		walkspeed="speed", jumppower="jump", superman="sfly", camera="fixcam freecam view", stuck="fixcam", unstuck="fixcam", bright="fullbright", undo="normal back", reset="normal reset",
+		void="fakeout infvoid antivoid", script="executor", chair="sit unsit", stop="normal", spin="spin", lag="lagcheck fps", mic="micup",
+	}
+	local function distance(a: string, b: string) -- typos between a and b (swapped letters are one), and between a and the start of b
+		local before, row, last = nil, {}, #b
+		for j = 0, last do row[j] = j end
+		for i = 1, #a do
+			local new = {[0] = i}
+			for j = 1, last do
+				local same = a:byte(i) == b:byte(j)
+				local d = math.min(row[j] + 1, new[j-1] + 1, row[j-1] + (same and 0 or 1))
+				if before and i > 1 and j > 1 and a:byte(i) == b:byte(j-1) and a:byte(i-1) == b:byte(j) then d = math.min(d, before[j-2] + 1) end
+				new[j] = d
+			end
+			before, row = row, new
+		end
+		local start = row[last]
+		for j = math.max(#a - 1, 1), last do start = math.min(start, row[j]) end
+		return row[last], start
+	end
+	local function similar(word, typosOnly) -- names, the best first
+		if #word < 3 then return {} end
+		local most = #word <= 4 and 1 or #word <= 7 and 2 or 3
+		local score = {}
+		for _, name in ipairs(names) do
+			local long = #name > #word + most -- too long to be the whole word: only its start can match
+			local whole, start = 99, 99
+			if #name >= #word - most then whole, start = distance(word, long and name:sub(1, #word + most) or name) end
+			if long then whole = 99 end
+			local typos = math.min(whole, start + 0.5)
+			if math.min(whole, start) <= most and (#word > 4 or name:sub(1, 1) == word:sub(1, 1)) then score[name] = typos end
+		end
+		if not typosOnly then
+			for other, list in pairs(OTHER_WORDS) do
+				if other:sub(1, #word) == word then
+					local n = 0
+					for name in list:gmatch("%S+") do
+						n += 1
+						if labels[name] then score[name] = math.min(score[name] or 9, 0.4 + n / 100) end
+					end
+				end
+			end
+			if not COMMON[word] then
+				for name, words in pairs(about) do
+					if words:find(" "..word, 1, true) then score[name] = math.min(score[name] or 9, 1.6) end
+				end
+			end
+		end
+		local found = {}
+		for name in pairs(score) do
+			if name:sub(1, 2) == "un" and word:sub(1, 2) ~= "un" then score[name] += 0.3 end -- the "turn it off" ones after the rest
+			table.insert(found, name)
+		end
+		table.sort(found, function(a, b)
+			if score[a] == score[b] then return a < b end
+			return score[a] < score[b]
+		end)
+		return found
+	end
 	local function refresh()
 		local text = input.Text
+		chosen = false
 		if text:find("\t") then -- Tab picks a suggestion, so never leave it in the text
 			input.Text = (text:gsub("\t", ""))
 			return
@@ -5226,6 +7034,11 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 				addPlayers(word, rest:match("^%s*(.-)%s*$"))
 			elseif commands[word] then -- past the name: keep showing how that command is used
 				matches[1] = {text=";"..labels[word].usage}
+			elseif rest:find("%S") then -- a typo in the name, with more behind it: keep what's behind it
+				local behind = text:match("^%s*[;/]?%S*(.*)$")
+				for _, name in ipairs(similar(word, true)) do
+					if #matches < 3 then table.insert(matches, {text=";"..labels[name].usage, fill=name..behind, guess=true}) end
+				end
 			end
 		elseif word ~= "" then
 			for pass = 1, 2 do -- names that start with it first, then names that contain it
@@ -5233,6 +7046,15 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 					local at = name:find(word, 1, true)
 					if at and (at == 1) == (pass == 1) and #matches < MAX then
 						table.insert(matches, {text=";"..labels[name].usage, fill=name.." "})
+					end
+				end
+			end
+			if #matches < MAX and (labels[word] or not commands[word]) then
+				local shown = {}
+				for _, match in ipairs(matches) do shown[match.fill] = true end
+				for _, name in ipairs(similar(word)) do
+					if #matches < MAX and not shown[name.." "] then
+						table.insert(matches, {text=";"..labels[name].usage, fill=name.." ", guess=true})
 					end
 				end
 			end
@@ -5262,13 +7084,15 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 			accept(selected)
 		elseif (key == K.Up or key == K.Down) and #matches > 0 then
 			selected = (selected - 1 + (key == K.Down and 1 or -1)) % #matches + 1
+			chosen = true
 			paint()
 		end
 	end
 	finishText = function(text)
 		if text ~= shownFor then refresh() end
 		local match = matches[selected]
-		return match and match.fill and match.fill:gsub("%s+$", "") or text
+		if not (match and match.fill) then return text end
+		return (match.fill:gsub("%s+$", "")), match.guess and not chosen -- true: only a guess, so ask first
 	end
 	input:GetPropertyChangedSignal("Text"):Connect(refresh)
 end)()
@@ -5286,14 +7110,32 @@ local function run(text)
 		warn("[CommandBar] ;"..name..": "..tostring(problem))
 		notify(";"..name.." failed - see F9")
 	end
+	return nil
 end
 
+-- Enter on a command that still needs something (a player, a name, a number) fills it in and waits for the rest
+local waitsForMore
+;(function()
+	local function set(names)
+		local t = {}
+		for name in names:gmatch("%S+") do t[name] = true end
+		return t
+	end
+	local needs = set("setwp wp delwp topos theme timer volume fpscap") -- nothing to do without it
+	local values = set("speed jump hipheight gravity fov zoom time hslead hsoffset") -- typed in full without a number: the normal value
+	waitsForMore = function(name, completed) -- completed: autocomplete finished the name for you
+		if not labels[name] or name == "unlocate" or name == "spectate" then return false end -- alone: everyone, or the window
+		return labels[name].usage:find("<player", 1, true) ~= nil or needs[name] or (completed and values[name]) or false
+	end
+end)()
 input.FocusLost:Connect(function(enter)
 	if not enter then return end -- stay open so the gear can be clicked
-	local text = finishText(input.Text)
+	local typed = (input.Text:match("^%s*[;/]?(%S*)") or ""):lower()
+	local text, guess = finishText(input.Text)
 	local alone = text:match("^%s*[;/]?(%S+)$")
-	if alone and labels[alone:lower()] and labels[alone:lower()].usage:find("<player>", 1, true) then
-		input.Text = alone:lower().." " -- it needs a player: stay open and list them
+	if guess then notify("Did you mean ;"..text.."? Press Enter again") end
+	if guess or alone and waitsForMore(alone:lower(), typed ~= alone:lower()) then
+		input.Text = alone and alone:lower().." " or text -- stay open: lists the players, or shows what to type
 		task.defer(function()
 			input:CaptureFocus()
 			input.CursorPosition = #input.Text + 1
@@ -5323,20 +7165,23 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		refreshKeys()
 		return
 	end
+	-- the auto clicker's key: stops it no matter what, starts it only while its window is open and you aren't typing
+	if i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= NONE and i.KeyCode == keys["Auto clicker"]
+		and fly.clickerKey and fly.clickerKey(isTyping()) then return end
 	if input:IsFocused() and i.UserInputType == Enum.UserInputType.Keyboard then return suggestKey(i.KeyCode) end
 	-- the lock key works even when the game also uses it (many use Shift to run), but never while typing
-	if i.UserInputType == Enum.UserInputType.Keyboard and lockPressed(i.KeyCode)
-		and not typing and not UIS:GetFocusedTextBox() then
-		setCtrlLock(not ctrlLock)
+	if i.UserInputType == Enum.UserInputType.Keyboard and lock.lockPressed(i.KeyCode)
+		and not isTyping() then
+		lock.toggleCtrlLock()
 		return
 	end
 	-- FTP works even when the game uses the key too (a "press F" prompt nearby used to swallow it), but never while typing
 	if ftp and i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode == keys.FTP and keys.FTP ~= NONE
-		and not typing and not UIS:GetFocusedTextBox() then
+		and not isTyping() then
 		if hum() and root() then task.spawn(ftpGo) end
 		return
 	end
-	if processed or typing then return end
+	if processed or isTyping() then return end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
 			local mouse = player:GetMouse()
@@ -5356,7 +7201,7 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		unsit("Stopped sitting")
 	elseif i.KeyCode == keys.Fly then
 		setFly(not flying, "normal")
-	elseif i.KeyCode == keys.SFly then
+	elseif i.KeyCode == keys.SFly and fly.windowOpen then -- the SFly key only works while the fly window is open
 		setFly(not (flying and fly.style == "superman"), "superman")
 	elseif i.KeyCode == keys.Freecam and freecam.set then
 		freecam.set(not freecam.on)
@@ -5373,6 +7218,7 @@ track(UIS.InputBegan:Connect(function(i, processed)
 	elseif i.KeyCode == keys.Reset then
 		commands.normal()
 	end
+	return nil
 end))
 
 ---------------- Loops ----------------
@@ -5431,6 +7277,10 @@ local runAuto
 			on[item[2]] = not on[item[2]] or nil
 			paint()
 		end)
+		addReset(buttons[i], function()
+			on[item[2]] = nil
+			paint()
+		end)
 	end
 	local n = #list + 2
 	antiFlingRow = row(autoPage, n, "")
@@ -5439,12 +7289,17 @@ local runAuto
 		o.set(o.get() == "On" and "Off" or "On")
 		paint()
 	end)
+	addReset(antiFlingRow, function()
+		options["Anti-fling"].set(nil)
+		paint()
+	end)
 	make("TextLabel", {Size=UDim2.new(1,-20,0,24), Position=UDim2.new(0,10,0,10+n*42), BorderSizePixel=0, TextSize=13,
 		TextXAlignment=Enum.TextXAlignment.Left, Text="Also run these (split with ;)"}, autoPage)
 	local box = make("TextBox", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,36+n*42), Text="",
 		PlaceholderText="speed 30; fov 90", PlaceholderColor3=GRAY, ClearTextOnFocus=false, ClipsDescendants=true,
 		TextXAlignment=Enum.TextXAlignment.Left}, autoPage)
 	box.FocusLost:Connect(function() extra = box.Text end)
+	addReset(box, function() extra, box.Text = "", "" end)
 	make("TextButton", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,80+n*42), Text="Turn all off"}, autoPage)
 		.Activated:Connect(function()
 			on, extra, box.Text = {}, "", ""
@@ -5493,8 +7348,10 @@ end)()
 gui.Destroying:Connect(function()
 	for _, connection in ipairs(connections) do connection:Disconnect() end
 	unsit()
-	useLockKey(nil)
-	setCtrlLock(false)
+	lock.setShiftLock(false)
+	lock.resetBoundKey()
+	lock.useLockKey(nil)
+	lock.setCtrlLock(false)
 	if flying then setFly(false) end
 	setNoclip(false)
 	setAntiFling(false)
