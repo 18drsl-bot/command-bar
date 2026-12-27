@@ -407,15 +407,15 @@ local function option(parent, i, label, choices, apply)
 	return set
 end
 
-local look = {bg=BLACK, bg2=BLACK, text=WHITE, accent=WHITE, effect="None"} -- command bar colors
+local look = {bg=BLACK, bg2=BLACK, text=WHITE, accent=WHITE, effect="None", shine=true, shineAll=true} -- command bar colors
 local swatches = make("Frame", {Size=UDim2.new(1,-20,0,138), Position=UDim2.new(0,10,0,52), -- under Disable notifications
 
 	BackgroundTransparency=1, BorderSizePixel=0}, customPage)
 local function isMenu(o) -- the bar, its message box, the theme buttons and the Baseplate tab have their own colors
 	return not (o == bar or o:IsDescendantOf(bar) or o == status or o:IsDescendantOf(status) or o:IsDescendantOf(swatches)
-		or o:IsDescendantOf(terrainPage))
+		or o:IsDescendantOf(terrainPage) or o.Name == "Shine" or (o.Parent and o.Parent.Name == "Shine"))
 end
-local menuTheme = "Black"
+local menuTheme = "Match bar"
 local function paintMenu()
 	fg, bg = WHITE, BLACK
 	if menuTheme == "White" then fg, bg = BLACK, WHITE end
@@ -434,8 +434,9 @@ local function paintMenu()
 	paintTabs()
 	local auto = options["Auto exec"]
 	if auto then auto.paint() end
+	if look.paintAll then look.paintAll() end -- the moving background, see Customize
 end
-option(optPage, 1, "Menu theme", {"Black","White","Match bar"}, function(v) menuTheme = v; paintMenu() end)
+option(optPage, 1, "Menu theme", {"Match bar","Black","White"}, function(v) menuTheme = v; paintMenu() end)
 option(optPage, 2, "Fly speed", {50,100,200,25}, function(v) flySpeed = v end)
 option(optPage, 3, "Notifications", {"On","Off"}, function(v)
 	notifications = v == "On"
@@ -481,10 +482,100 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		end
 	end
 
+	-- The shine is two colors turning around on the bar, so it only shows when they are different enough. A theme whose
+	-- colors are too close gets a brighter second one, but never so bright that the text gets hard to read.
+	local function light(c) -- how bright a color looks, 0 to 1
+		local function part(v) return v <= 0.04045 and v / 12.92 or ((v + 0.055) / 1.055) ^ 2.4 end
+		return 0.2126 * part(c.R) + 0.7152 * part(c.G) + 0.0722 * part(c.B)
+	end
+	local function readable(text, back)
+		local a, b = light(text), light(back)
+		return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05) >= 4.5
+	end
+	local function shiny(first, second, text, accent) -- the second color to use
+		local best = second
+		for _, toward in ipairs({accent, text}) do
+			local from = best
+			for i = 0, 20 do
+				local c = from:Lerp(toward, i * 0.05)
+				if i > 0 and not readable(text, c) then break end
+				best = c
+				if Vector3.new(c.R - first.R, c.G - first.G, c.B - first.B).Magnitude >= 0.4 then return best end -- like Galaxy
+			end
+		end
+		return best
+	end
+
+	-- The same moving background behind every window. The window itself gets the moving colors, and everything in it that has
+	-- the plain menu color turns see-through (buttons and boxes a little less, so they still look like buttons). Whatever has
+	-- a color of its own, like the picked tab, players or gold rows, stays as it is.
+	local panels: any = {} -- [window] = {gradient, uses the bar's colors instead of the menu's}
+	local plain: any = {} -- [object] = true: everything in the windows that can turn see-through
+	local backs: any = {} -- things that are text themselves (a gradient would color the text too) get a moving frame behind them
+	local menuColors, barColors
+	local function near(a, b) return math.abs(a.R - b.R) + math.abs(a.G - b.G) + math.abs(a.B - b.B) < 0.002 end
+	local function paintPanel(o)
+		local p = panels[o]
+		if not p then return end
+		p[1].Enabled = look.shineAll
+		p[1].Color = p[2] and barColors or menuColors
+		o.BackgroundColor3 = look.shineAll and WHITE or p[2] and look.bg or bg -- white: the gradient supplies the real color
+	end
+	local function paintPlain(o)
+		local p = o.Parent
+		while p and not panels[p] do p = p.Parent end
+		if not p then return end
+		local clear = look.shineAll and near(o.BackgroundColor3, panels[p][2] and look.bg or bg)
+			and not (o:IsA("TextLabel") and o.ZIndex > 1) -- a title on top of an outline has to cover it
+		o.BackgroundTransparency = not clear and 0 or (o:IsA("TextButton") or o:IsA("TextBox")) and 0.6 or 1
+	end
+	look.paintAll = function()
+		menuColors = ColorSequence.new(bg, menuTheme == "Match bar" and shiny(look.bg, look.bg2, look.text, look.accent) or shiny(bg, bg, fg, fg))
+		barColors = ColorSequence.new(look.bg, shiny(look.bg, look.bg2, look.text, look.accent))
+		for o in pairs(panels) do paintPanel(o) end
+		for o in pairs(plain) do paintPlain(o) end
+		for _, sync in ipairs(backs) do sync() end
+	end
+	look.addPanel = function(o, likeBar)
+		if panels[o] then return end
+		panels[o], plain[o] = {make("UIGradient", {}, o), likeBar}, nil
+		o:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() paintPanel(o) end)
+		o.Destroying:Connect(function() panels[o] = nil end)
+		paintPanel(o)
+	end
+	local function added(o)
+		if not o:IsA("GuiObject") or panels[o] or plain[o] or o.Name == "Shine" then return end
+		if o.Parent == gui and o:IsA("Frame") and o ~= bar and o.Name ~= "CommandBarStart" then return look.addPanel(o) end
+		if o.Parent == gui or o.BackgroundTransparency ~= 0 or o:IsDescendantOf(swatches) then return end
+		if o:IsDescendantOf(terrainPage) and not (o.Parent == terrainPage and o.Name == "Content") then return end -- its own colors
+		plain[o] = true
+		o:GetPropertyChangedSignal("BackgroundColor3"):Connect(function() paintPlain(o) end)
+		o.Destroying:Connect(function() plain[o] = nil end)
+		paintPlain(o)
+		return nil
+	end
+	look.watch = function(screen)
+		screen.DescendantAdded:Connect(added)
+		for _, o in ipairs(screen:GetDescendants()) do added(o) end
+	end
+	look.addBack = function(o, likeBar)
+		local back = make("Frame", {Name="Shine", BorderSizePixel=0, ZIndex=o.ZIndex - 1}, gui)
+		local corner, mine = o:FindFirstChildOfClass("UICorner"), back:FindFirstChildOfClass("UICorner")
+		local function sync()
+			back.Visible = look.shineAll and o.Visible
+			back.Size, back.Position, mine.CornerRadius = o.Size, o.Position, corner.CornerRadius
+			o.BackgroundTransparency = look.shineAll and 1 or 0
+		end
+		for _, prop in ipairs({"Visible","Size","Position"}) do o:GetPropertyChangedSignal(prop):Connect(sync) end
+		corner:GetPropertyChangedSignal("CornerRadius"):Connect(sync)
+		table.insert(backs, sync)
+		look.addPanel(back, likeBar)
+		sync()
+	end
+
 	local boxes = {}
 	local function paintBar()
-		local bg2 = look.bg2
-		if look.effect == "Moving gradient" and bg2 == look.bg then bg2 = look.bg:Lerp(look.accent, 0.4) end
+		local bg2 = look.shine and shiny(look.bg, look.bg2, look.text, look.accent) or look.bg2
 		bar.BackgroundColor3 = WHITE -- the gradient supplies the real color
 		gradient.Color, gradient.Rotation = ColorSequence.new(look.bg, bg2), 0
 		input.TextColor3, input.PlaceholderColor3 = look.text, look.text:Lerp(look.bg, 0.45)
@@ -494,7 +585,7 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		barStroke.Transparency = 0
 		status.BackgroundColor3, status.TextColor3 = look.bg, look.text
 		for key, box in pairs(boxes) do box.Text = "#"..look[key]:ToHex():upper() end
-		if menuTheme == "Match bar" then paintMenu() end
+		if menuTheme == "Match bar" then paintMenu() else look.paintAll() end
 		if terrainTool then terrainTool.repaint() end
 	end
 
@@ -503,11 +594,11 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		{"Classic","000000","000000","FFFFFF","FFFFFF"}, {"Paper","FFFFFF","FFFFFF","000000","000000"},
 		{"Stealth","1B1D21","101114","C9CDD3","3A3E45"}, {"Midnight","0B1030","1C2A66","DCE4FF","5B7CFF"},
 		{"Ocean","00344D","006E8A","E0FBFF","35D6ED"}, {"Forest","10291A","23502F","E6F5E1","7CC36A"},
-		{"Sunset","5A1846","B8432F","FFF0DC","FFB347"}, {"Candy","FFC2E2","C9E4FF","5A2450","FF5FB0"},
+		{"Sunset","5A1846","B8432F","FFF0DC","FFB347"}, {"Candy","FFC2E2","8FC4FF","5A2450","FF5FB0"},
 		{"Ice","E6F7FF","B5DFF5","12384D","5BB8E8"}, {"Gold","1A1405","4A3A0C","FFE9A8","D4AF37"},
 		{"Crimson","240207","5E0A18","FFE1E4","FF2E4C"}, {"Hacker","000000","001A06","39FF6A","1FBF48"},
-		{"Neon","0A0014","1A0033","7DFBFF","FF2BD6","Pulse"}, {"Galaxy","0D0626","4B1D7A","F0E4FF","A66BFF","Moving gradient"},
-		{"Lava","2B0500","A32A00","FFF0D6","FF7A1A","Moving gradient"}, {"Rainbow","0E0E12","0E0E12","FFFFFF","FFFFFF","Rainbow outline"},
+		{"Neon","0A0014","1A0033","7DFBFF","FF2BD6","Pulse"}, {"Galaxy","0D0626","4B1D7A","F0E4FF","A66BFF"},
+		{"Lava","2B0500","A32A00","FFF0D6","FF7A1A"}, {"Rainbow","0E0E12","0E0E12","FFFFFF","FFFFFF","Rainbow outline"},
 	}
 	local setEffect
 	local function useColors(bg1, bg2, text, accent, effect)
@@ -570,8 +661,13 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 			paintBar()
 		end)
 	end
-	setEffect = choice("Effect", {"None","Rainbow outline","Rainbow text","Pulse","Moving gradient"}, function(v)
+	setEffect = choice("Effect", {"None","Rainbow outline","Rainbow text","Pulse"}, function(v)
 		look.effect = v
+		paintBar()
+	end)
+	local SHINE = {"Bar and menus","Bar only","Off"}
+	choice("Shine", SHINE, function(v) -- works with every theme and effect
+		look.shine, look.shineAll = v ~= "Off", v == SHINE[1]
 		paintBar()
 	end)
 	choice("Font", {"Code","Gotham","GothamBold","Arcade","SciFi","Fantasy","Cartoon","Bangers","FredokaOne","Michroma"}, function(v)
@@ -612,6 +708,9 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		setTheme("Classic")
 	end)
 	place()
+	look.paintAll()
+	look.watch(gui)
+	look.addBack(status, true)
 	paintBar()
 
 	-- Hide the bar when nothing has been typed for a while
@@ -679,6 +778,10 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 		for key in pairs(boxes) do
 			local good, color = pcall(function() return Color3.fromHex(data.colors[key]) end)
 			if good and color then look[key] = color end
+		end
+		-- Saved before the menus had the moving background: Black was simply the usual menu theme then, now it is Match bar
+		if type(data.options) == "table" and data.options["Menu theme"] == "Black" and not table.find(SHINE, data.options.Shine) then
+			data.options["Menu theme"] = nil
 		end
 		for label, o in pairs(options) do
 			local value = data.options and data.options[label]
@@ -752,8 +855,13 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 	end
 
 	track(RunService.RenderStepped:Connect(timed("Bar effects", function()
-		if not bar.Visible then return end
 		local t = os.clock()
+		if look.shineAll then
+			for o, p in pairs(panels) do
+				if o.Visible then p[1].Rotation = t*60%360 end
+			end
+		end
+		if not bar.Visible then return end
 		if hideAfter and t - lastActive >= hideAfter then
 			input:ReleaseFocus()
 			input.Text, bar.Visible = "", false
@@ -766,9 +874,8 @@ local setTheme, openBar, loadSettings, autoSaveLoop
 			input.TextColor3 = Color3.fromHSV(t*0.2%1, 0.7, 1)
 		elseif look.effect == "Pulse" then
 			barStroke.Transparency = 0.4 + 0.4*math.sin(t*4)
-		elseif look.effect == "Moving gradient" then
-			gradient.Rotation = t*60%360
 		end
+		if look.shine then gradient.Rotation = t*60%360 end
 	end)))
 end)()
 
@@ -5832,7 +5939,7 @@ end)()
 			local inset = gui.IgnoreGuiInset and Vector2.zero or guiService:GetGuiInset()
 			x, y = x - inset.X, y - inset.Y
 			for _, o in ipairs(gui:GetChildren()) do
-				if o:IsA("GuiObject") and o.Visible and o ~= status then
+				if o:IsA("GuiObject") and o.Visible and o ~= status and o.Name ~= "Shine" then
 					local p, z = o.AbsolutePosition, o.AbsoluteSize
 					if x >= p.X and y >= p.Y and x <= p.X + z.X and y <= p.Y + z.Y then return true end
 				end
@@ -6396,12 +6503,12 @@ end)()
 	-- The key only works while the window is open, or to stop. Closing the window keeps you staring; ;unstare stops.
 	local Stare: any = {}
 	;(function()
-		-- Two separate questions, so the buttons can't get in each other's way:
-		--   WHEN (Mode): Click Stare: the key switches it on and off. Hold Stare: on only while the key is down.
-		--   WHO (Camera stare): Yes: whoever your camera points at. No: the closest highlighted person, or the nearest player.
-		-- They only disagree about whether looking at someone is enough. The star says which one gets its way:
-		--   star on Mode: never without the key. Star on Camera stare: looking is enough, the key works as well.
-		--   No star: Hold Stare needs the key, Click Stare doesn't (the key switches it off and on).
+		-- Camera stare No: faces the closest highlighted person, or the nearest player.
+		--   Click Stare: the key switches it on and off. Hold Stare: on only while the key is down.
+		-- Camera stare Yes: faces whoever your camera points at, and only ever while the key is down, whatever the Mode is.
+		--   The star only matters when people are highlighted and you look at somebody else:
+		--   star on Mode: the closest highlighted person. Star on Camera stare: whoever you look at, highlighted or not.
+		--   No star: whoever you look at out of the highlighted people.
 		-- Everything below only changes the settings here; pickTarget() and apply() are the only place that starts or stops staring.
 		local MODES = {"Click Stare", "Hold Stare"}
 		local mode, byLook = MODES[1], false
@@ -6433,29 +6540,36 @@ end)()
 			end
 			return best
 		end
-		local function seen() -- the player closest to the middle of your screen (only highlighted ones, if there are any), or nil
+		local function seen(anyone) -- the player closest to the middle of your screen (only highlighted ones, if there are any), or nil
 			local cam, now = workspace.CurrentCamera, fly.staring()
-			if not cam or cam.CameraSubject ~= hum() or freecam.on then return nil end -- the camera is somewhere else
+			if not cam or freecam.on then return nil end
+			local subject = cam.CameraSubject
+			if subject and subject ~= hum() then -- spectating someone? (some games use their own subject, that's fine)
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= player and p.Character and (subject == p.Character or subject:IsDescendantOf(p.Character)) then return nil end
+				end
+			end
 			local eye, look = cam.CFrame.Position, cam.CFrame.LookVector
-			local picky = next(chosen) ~= nil
-			local best, least = nil, 15 -- degrees from the middle
+			local picky = not anyone and next(chosen) ~= nil
+			local best, least = nil, math.huge
 			for _, p in ipairs(Players:GetPlayers()) do
 				local h = p ~= player and (chosen[p] or not picky) and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
 				local them = h and h.Health > 0 and p.Character:FindFirstChild("HumanoidRootPart")
 				local gap = them and them.Position - eye
-				if gap and gap.Magnitude > 0.1 and (picky or gap.Magnitude < 250) then
-					local off = math.deg(math.acos(math.clamp(look:Dot(gap.Unit), -1, 1)))
+				if gap and gap.Magnitude > 0.1 then
+					local off = math.deg(math.acos(math.clamp(look:Dot(gap.Unit), -1, 1))) -- degrees from the middle
 					if p == now then off = off - 5 end -- a little sticky, or it would flicker between two people
-					if off < least then best, least = p, off end
+					if off < 60 then -- about what fits on your screen
+						off = off + math.min(gap.Magnitude / 50, 10) -- about as close to the middle: the nearer one
+						if off < least then best, least = p, off end
+					end
 				end
 			end
 			return best
 		end
-		local function cameraOn() return byLook and open.stare ~= nil and not pinned end
-		local function looking() return cameraOn() and star ~= "Camera" end -- the key says when, your camera says who
-		local function layered() return cameraOn() and star == "Camera" end -- looking is enough by itself, the key comes second
-		local function byKey() -- who the key (or a clicked name) stares at
-			if not on then return nil end
+		local function looking() return byLook and open.stare ~= nil and not pinned end -- your camera says who
+		local function holds() return byLook or mode == MODES[2] end -- the key has to stay down
+		local function byKey() -- the closest highlighted person, or who the key found
 			local now = fly.staring()
 			if next(chosen) then
 				local best, far = closest()
@@ -6465,13 +6579,12 @@ end)()
 			return found
 		end
 		local function pickTarget()
-			if layered() then return seen() or byKey() end
 			if not on then return nil end
-			local now = fly.staring()
-			if looking() then
-				local p = seen()
-				if p or not (held or star == "Mode") then return p end
-				if now and (chosen[now] or not next(chosen)) then return now end -- the key asked for it: keep them until you look at someone else
+			if looking() and not (star == "Mode" and next(chosen)) then
+				local now, anyone = fly.staring(), star == "Camera" or not next(chosen)
+				local p = seen(anyone)
+				if p then return p end
+				if now and (anyone or chosen[now]) then return now end -- keep them until you look at someone else
 				return closest() or nearest()
 			end
 			return byKey()
@@ -6487,10 +6600,6 @@ end)()
 			on, held, pinned, found = value, false, false, nil
 			apply()
 		end
-		local function rest() -- how it is when you do nothing: with Camera stare in Click Stare it is on by itself
-			pinned = false
-			switch(looking() and star ~= "Mode" and mode == MODES[1])
-		end
 		local function choose(p, add) -- highlights someone, or takes the highlight away
 			chosen[p] = add or nil
 			if not looking() then
@@ -6503,9 +6612,9 @@ end)()
 		local wait = 0
 		track(RunService.Heartbeat:Connect(timed("Stare (who to stare at)", function(dt)
 			wait = wait + (dt or 0)
-			if wait < 0.1 or not (on or layered()) then return end
+			if wait < 0.1 or not on then return end
 			wait = 0
-			if held and not UIS:IsKeyDown(keys["Stare at"]) then return rest() end -- let go while Roblox wasn't looking (alt-tab, a menu)
+			if held and not UIS:IsKeyDown(keys["Stare at"]) then return switch(false) end -- let go while Roblox wasn't looking (alt-tab, a menu)
 			local before = fly.staring()
 			if pickTarget() ~= before then apply() end
 			return nil
@@ -6514,18 +6623,18 @@ end)()
 			local was = chosen[p] or p == found
 			chosen[p] = nil
 			if not was then return end
-			if not next(chosen) and not looking() then return rest() end
+			if not next(chosen) and not looking() then return switch(false) end
 			apply()
 			return nil
 		end))
 		fly.stareKey = function() -- the Stare at key went down
 			if freecam.on then return end -- E flies the free cam up
 			if not (open.stare or next(chosen) or on) then return end
-			if mode == MODES[1] and on then return switch(false) end
-			on, held, pinned = true, mode == MODES[2], false
+			if on and not holds() then return switch(false) end
+			on, held, pinned = true, holds(), false
 			found = not next(chosen) and nearest() or nil
 			if not looking() and not next(chosen) and not found then
-				rest()
+				switch(false)
 				return notify("Nobody to stare at")
 			end
 			apply()
@@ -6540,14 +6649,14 @@ end)()
 			get = function() return mode ~= MODES[1] and mode or nil end,
 			set = function(v)
 				mode = v == MODES[2] and v or MODES[1]
-				rest()
+				switch(false)
 			end,
 		}
 		options["Camera stare"] = { -- saved unless it is No
 			get = function() return byLook or nil end,
 			set = function(v)
 				byLook = v == true
-				rest()
+				switch(false)
 			end,
 		}
 
@@ -6555,7 +6664,7 @@ end)()
 			get = function() return star end,
 			set = function(v)
 				star = (v == "Mode" or v == "Camera") and v or nil
-				rest()
+				switch(false)
 			end,
 		}
 
@@ -6647,18 +6756,18 @@ end)()
 			end)
 			local modeButton = bottomButton(128, "", function()
 				mode = mode == MODES[1] and MODES[2] or MODES[1]
-				rest()
+				switch(false)
 			end)
 			local cameraButton = bottomButton(90, "", function()
 				byLook = not byLook
-				rest()
+				switch(false)
 			end)
 			local stars: any = {}
 			for name, b in pairs({Mode = modeButton, Camera = cameraButton}) do -- which of the two goes first
 				stars[name] = make("TextButton", {Position=b.Position, Size=UDim2.fromOffset(32,32), Text="☆", TextSize=18}, frame)
 				stars[name].Activated:Connect(function()
 					star = star ~= name and name or nil
-					rest()
+					switch(false)
 				end)
 				b.Position += UDim2.fromOffset(38, 0)
 				b.Size -= UDim2.fromOffset(38, 0)
@@ -6677,22 +6786,16 @@ end)()
 				for p in pairs(chosen) do count, one = count + 1, p end
 				local who = count == 0 and "the nearest player" or count == 1 and one.DisplayName or "the closest of the "..count.." you picked"
 				local whom = count == 0 and "someone" or count == 1 and one.DisplayName or "someone you picked"
-				local hold = mode == MODES[2]
+				local hold = holds()
 				for which, b in pairs(stars) do
 					b.Text, b.TextColor3 = star == which and "★" or "☆", star == which and Color3.fromRGB(255, 200, 50) or fg
 				end
-				if layered() then
-					hint.Text = now and "Staring at "..now.DisplayName..". Looking is enough, "..(name or "the key").." comes second."
-						or "Look at "..whom..(name and (hold and " or hold " or " or press ")..name or "").." to stare."
-				elseif now then
-					hint.Text = "Staring at "..now.DisplayName.."."..(held and " Let go of "..(name or "the key").." to stop." or looking() and star ~= "Mode" and " Look away to stop."
-						or name and " Press "..name.." to stop." or "")
+				if now then
+					hint.Text = "Staring at "..now.DisplayName.."."..(held and " Let go of "..(name or "the key").." to stop." or name and " Press "..name.." to stop." or "")
 				elseif not name then
-					hint.Text = looking() and star ~= "Mode" and not hold and "Look at "..whom.." to stare." or hold and "Set a keybind to use Hold Stare." or "Choose someone to stare at."
-				elseif looking() then
-					hint.Text = hold and "Hold "..name.." and look at "..whom.." to stare." or star == "Mode" and "Look at "..whom.." and press "..name.." to stare."
-						or on and "Look at "..whom.." to stare. Press "..name.." to turn it off."
-						or "Camera stare is off. Press "..name.." to turn it on."
+					hint.Text = hold and "Set a keybind to use "..(byLook and "Camera stare." or "Hold Stare.") or "Choose someone to stare at."
+				elseif looking() and not (star == "Mode" and count > 0) then
+					hint.Text = "Hold "..name.." and look at "..(star == "Camera" and "someone" or whom).." to stare."
 				else
 					hint.Text = (hold and "Hold " or "Press ")..name.." to face "..who..(count > 0 and "." or ", or choose some.")
 				end
@@ -6716,7 +6819,7 @@ end)()
 				local x, y = fit(frame, spots.stare[1], spots.stare[2])
 				frame.Position = UDim2.fromOffset(x, y)
 			end
-			if byLook and not on then rest() else apply() end
+			apply()
 		end
 		gui.Destroying:Connect(function() update = nil end)
 	end)()
@@ -7227,6 +7330,7 @@ local Device: any = {}
 
 	local icon = make("TextButton", {Name="CommandBarIcon", Size=UDim2.fromOffset(ICON,ICON), Position=UDim2.new(0,14,0.35,0), Text=";", TextSize=28,
 		Visible=false, AutoButtonColor=false, Active=true, ZIndex=20}, gui)
+	look.addBack(icon)
 	local function placeIcon(x, y) -- keeps all of it on the screen
 		local screen = gui.AbsoluteSize
 		if screen.X > 100 then x, y = math.clamp(x, 0, screen.X - ICON), math.clamp(y, 0, screen.Y - ICON) end
@@ -7287,6 +7391,7 @@ local Device: any = {}
 		cover = make("Frame", {Name="CommandBarStart", Size=UDim2.new(1,0,1,200), Position=UDim2.fromOffset(0,-100), BackgroundTransparency=0.35,
 			BorderSizePixel=0, Active=true, ZIndex=50}, gui)
 		local box = make("Frame", {Size=UDim2.fromOffset(320,206), Position=UDim2.new(0.5,-160,0.5,-103)}, cover)
+		look.addPanel(box)
 		make("TextLabel", {Size=UDim2.new(1,0,0,32), Text="Command Bar", TextSize=16}, box)
 		make("TextLabel", {Size=UDim2.new(1,-20,0,24), Position=UDim2.fromOffset(10,38), Text="What are you playing on?", TextSize=14,
 			BackgroundTransparency=1, BorderSizePixel=0}, box)
@@ -7323,6 +7428,8 @@ local Device: any = {}
 	placeGui(menuScreen)
 	gui.Destroying:Connect(function() menuScreen:Destroy() end)
 	local panel = make("Frame", {Size=UDim2.fromOffset(204,72), Position=UDim2.new(0,14,1,-86), Active=true}, menuScreen)
+	look.addPanel(panel)
+	look.watch(menuScreen)
 	make("TextLabel", {Size=UDim2.new(1,0,0,28), Text="Command Bar", TextSize=13, BackgroundTransparency=1, BorderSizePixel=0}, panel)
 	local choices: any = {}
 	local later: any -- picked in the menu: the bar or the message waits until the menu is closed
@@ -7335,6 +7442,7 @@ local Device: any = {}
 				if not o:IsA("Frame") then o.TextColor3 = on and bg or fg end
 			end
 		end
+		look.paintAll()
 	end
 	for n, name in ipairs({"PC","Mobile"}) do
 		choices[name] = make("TextButton", {Size=UDim2.fromOffset(90,32), Position=UDim2.fromOffset(8 + (n-1) * 98,32), Text=name, TextSize=14,
@@ -7431,6 +7539,7 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 	for name in pairs(commands) do if labels[name] then table.insert(names, name) end end -- aliases have no label, so they are not offered
 	table.sort(names)
 	local list = make("Frame", {Visible=false}, bar) -- inside the bar, so it moves and hides with it
+	look.addPanel(list, true)
 	local listStroke = list:FindFirstChildOfClass("UIStroke")
 	local chosen = false -- you moved through the list with the arrow keys
 	local buttons, matches, selected = {}, {}, 1 -- each match: text = what is shown, fill = what picking it types
@@ -7708,8 +7817,10 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		if hum() and root() then task.spawn(ftpGo) end
 		return
 	end
+	-- the stare key works even when the game uses it too (E often picks things up), but never while typing
+	if i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= NONE and i.KeyCode == keys["Stare at"] and fly.stareKey
+		and not isTyping() then fly.stareKey() end
 	if processed or isTyping() then return end
-	if i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= NONE and i.KeyCode == keys["Stare at"] and fly.stareKey then fly.stareKey() end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
 			local mouse = player:GetMouse()
