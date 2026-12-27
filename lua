@@ -20,8 +20,8 @@ local BLACK, WHITE, GRAY = Color3.new(0,0,0), Color3.new(1,1,1), Color3.fromRGB(
 
 local K = Enum.KeyCode
 local NONE = K.Unknown
-local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, ["Fly boost"]=NONE, ShiftLock=K.LeftShift, Freecam=NONE, Sit=NONE, ["Auto clicker"]=K.F6}
-local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","Fly boost","ShiftLock","Freecam","Sit","Auto clicker"}
+local defaults = {Open=K.Semicolon, Fly=NONE, Noclip=NONE, Sprint=NONE, ClickTP=NONE, Settings=NONE, Reset=NONE, FTP=K.F, Unsit=K.Z, SFly=NONE, ["Fly boost"]=NONE, ShiftLock=K.LeftShift, Freecam=NONE, Sit=NONE, ["Auto clicker"]=K.F6, ["Stare at"]=K.E}
+local actions = {"Open","Fly","Noclip","Sprint","ClickTP","Settings","Reset","FTP","Unsit","SFly","Fly boost","ShiftLock","Freecam","Sit","Auto clicker","Stare at"}
 local keys = table.clone(defaults)
 local notifications, fg, bg, currentTab = true, WHITE, BLACK, "keys"
 local rebinding
@@ -5312,6 +5312,12 @@ end)()
 		if stare.hum and stare.hum.Parent and stare.autoWas ~= nil then stare.hum.AutoRotate = stare.autoWas end
 		stare.target, stare.hum, stare.autoWas = nil, nil, nil
 	end
+	fly.stopStare = stopStare -- for the stare window
+	fly.staring = function() return stare.target end
+	fly.stareAt = function(p)
+		stopStare()
+		stare.target = p
+	end
 	track(RunService.RenderStepped:Connect(timed("Stare", function()
 		local p = stare.target
 		if not p then return end
@@ -5344,21 +5350,6 @@ end)()
 		notify("Xray on ("..math.floor(xray.amount * 100 + 0.5).."%)")
 	end)
 	add("unxray", "unxray - the map back to normal", function() setXray(false); notify("Xray off") end)
-	group = "Movement"
-	add("stareat", "stareat <player> - keep facing them", function(...)
-		local p = find(table.concat({...}, " "))
-		if not p then return notify("Player not found") end
-		if p == player then return notify("That's you") end
-		stopStare()
-		stare.target = p
-		notify("Staring at "..p.Name)
-		return nil
-	end)
-	add("unstare", "unstare - stop staring", function()
-		local had = stare.target
-		stopStare()
-		notify(had and "Stopped staring" or "Not staring at anyone")
-	end)
 end)()
 
 ---------------- Command windows ----------------
@@ -6383,13 +6374,186 @@ end)()
 			task.spawn(askFriends)
 		end
 	end)()
+	-- The stare window (;stareat): pick someone, or press the Stare at key (E by default) to face whoever is nearest.
+	-- The key only works while the window is open, or to stop. Closing the window keeps you staring; ;unstare stops.
+	local Stare: any = {}
+	;(function()
+		local MODES = {"Click Stare", "Hold Stare"} -- click: press to start, press again to stop; hold: only while the key is down
+		local mode, held = MODES[1], false
+		local update: any -- redraws the window, if it is open
+		local function redraw() if update then update() end end
+		local function start(p)
+			fly.stareAt(p)
+			redraw()
+		end
+		local function stop()
+			held = false
+			fly.stopStare()
+			redraw()
+		end
+		local function nearest()
+			local r = root()
+			local best, least = nil, math.huge
+			for _, p in ipairs(Players:GetPlayers()) do
+				local h = p ~= player and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+				local them = h and h.Health > 0 and p.Character:FindFirstChild("HumanoidRootPart")
+				local far = r and them and (them.Position - r.Position).Magnitude
+				if far and far < least then best, least = p, far end
+			end
+			return best
+		end
+		fly.stareKey = function() -- the Stare at key went down
+			if freecam.on then return end -- E flies the free cam up
+			if fly.staring() and not held then return stop() end
+			if not open.stare then return end
+			local p = nearest()
+			if not p then return notify("Nobody to stare at") end
+			held = mode == MODES[2]
+			start(p)
+			return nil
+		end
+		track(UIS.InputEnded:Connect(function(i)
+			if held and i.UserInputType == T.Keyboard and i.KeyCode == keys["Stare at"] then stop() end
+		end))
+		options["Stare mode"] = { -- saved unless it is the usual one
+			get = function() return mode ~= MODES[1] and mode or nil end,
+			set = function(v)
+				mode = v == MODES[2] and v or MODES[1]
+				redraw()
+			end,
+		}
+
+		Stare.stop = stop
+		Stare.build = function()
+			local SW, SH = 290, 410
+			local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(SW, SH), Position=UDim2.new(0, 12, 0.5, -SH/2), Active=true}, gui)
+			local head = make("TextLabel", {Size=UDim2.new(1,-TOP,0,TOP), Text="  Stare at - drag here", TextSize=14,
+				TextXAlignment=Enum.TextXAlignment.Left, Active=true}, frame)
+			make("TextButton", {Size=UDim2.fromOffset(TOP,TOP), Position=UDim2.new(1,-TOP,0,0), Text="X", TextSize=14}, frame)
+				.Activated:Connect(function() close("stare") end)
+			head.InputBegan:Connect(function(i)
+				if i.UserInputType == T.MouseButton1 or i.UserInputType == T.Touch then
+					drag = {id = "stare", frame = frame, input = i, start = i.Position, from = frame.AbsolutePosition}
+				end
+			end)
+			local search = make("TextBox", {Position=UDim2.fromOffset(8,TOP+8), Size=UDim2.new(1,-16,0,32), Text="", PlaceholderText="Search players...",
+				PlaceholderColor3=GRAY, ClearTextOnFocus=false, TextSize=13}, frame)
+			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,TOP+48), Size=UDim2.new(1,-16,1,-TOP-222), BorderSizePixel=0,
+				CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=6}, frame)
+			make("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, list)
+			make("UIPadding", {PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,2), PaddingLeft=UDim.new(0,2), PaddingRight=UDim.new(0,10)}, list)
+			local none = make("TextLabel", {Size=UDim2.new(1,0,0,30), LayoutOrder=1000000, BorderSizePixel=0, Text="Nobody found", TextSize=13}, list)
+			local function bottomButton(up, text, fn)
+				local b = make("TextButton", {Position=UDim2.new(0,8,1,-up), Size=UDim2.new(1,-16,0,32), Text=text, TextSize=14}, frame)
+				b.Activated:Connect(function() fn(); redraw() end)
+				return b
+			end
+
+			local rows: any, order: any = {}, {} -- rows[player] = its button; order = everyone but you, by name
+			local function filter()
+				local words = search.Text:lower():match("^%s*(.-)%s*$")
+				local found = 0
+				for _, p in ipairs(order) do
+					local fits = p.Name:lower():find(words, 1, true) ~= nil or p.DisplayName:lower():find(words, 1, true) ~= nil
+					rows[p].Visible = fits
+					if fits then found += 1 end
+				end
+				none.Visible = found == 0
+			end
+			local function sync(leaving) -- rows for everyone in the server
+				order = {}
+				for _, p in ipairs(Players:GetPlayers()) do
+					if p ~= player and p ~= leaving then table.insert(order, p) end
+				end
+				table.sort(order, function(a, b)
+					local x, y = a.DisplayName:lower(), b.DisplayName:lower()
+					if x == y then return a.UserId < b.UserId end
+					return x < y
+				end)
+				local here = {}
+				for n, p in ipairs(order) do
+					here[p] = true
+					if not rows[p] then
+						local b = make("TextButton", {Size=UDim2.new(1,0,0,32), Text=p.DisplayName.."  (@"..p.Name..")", TextSize=13,
+							TextTruncate=Enum.TextTruncate.AtEnd, BackgroundColor3=bg, TextColor3=fg}, list)
+						b:FindFirstChildOfClass("UIStroke").Color = fg
+						b.Activated:Connect(function() if fly.staring() == p then stop() else held = false; start(p) end end)
+						rows[p] = b
+					end
+					rows[p].LayoutOrder = n
+				end
+				for p, b in pairs(rows) do
+					if not here[p] then b:Destroy(); rows[p] = nil end
+				end
+				filter()
+			end
+			local function typed() -- stares at who you typed: the first one in the list that fits
+				if not search.Text:find("%S") then return notify("Type a name in the search first") end
+				for _, p in ipairs(order) do
+					if rows[p].Visible then
+						held = false
+						return start(p)
+					end
+				end
+				return notify("Player not found")
+			end
+			search:GetPropertyChangedSignal("Text"):Connect(function() list.CanvasPosition = Vector2.zero; filter() end)
+			search.FocusLost:Connect(function(enter) if enter then typed() end end)
+			bottomButton(166, "Set typed target", typed)
+			local keyButton = bottomButton(128, "", function()
+				rebinding = rebinding ~= "Stare at" and "Stare at" or nil -- clicking again cancels
+				refreshKeys()
+			end)
+			local modeButton = bottomButton(90, "", function()
+				if held then stop() end
+				mode = mode == MODES[1] and MODES[2] or MODES[1]
+			end)
+			local hint = make("TextLabel", {Position=UDim2.new(0,8,1,-54), Size=UDim2.new(1,-16,0,34), Text="", TextSize=12, TextWrapped=true,
+				BackgroundTransparency=1, BorderSizePixel=0, TextTransparency=0.35, TextXAlignment=Enum.TextXAlignment.Left}, frame)
+
+			local win = {frame = frame, refresh = {}}
+			table.insert(win.refresh, function()
+				local now, key = fly.staring(), keys["Stare at"]
+				local name = key ~= NONE and key.Name or nil
+				keyButton.Text = rebinding == "Stare at" and "Press a key..." or "Keybind: "..(name or "None")
+				modeButton.Text = "Mode: "..mode
+				if now then
+					hint.Text = "Staring at "..now.DisplayName..". "..(held and "Let go of "..(name or "the key").." to stop."
+						or name and "Press "..name.." or click them again to stop." or "Click them again to stop.")
+				else
+					hint.Text = (name and (mode == MODES[2] and "Hold " or "Press ")..name.." to face the nearest player, or choose one." or "Choose someone to stare at.")
+				end
+				for p, b in pairs(rows) do b:FindFirstChildOfClass("UIStroke").Thickness = p == now and 3 or 1 end -- a thick border: this one
+			end)
+			local joined = Players.PlayerAdded:Connect(function() sync(); redraw() end)
+			local left = Players.PlayerRemoving:Connect(function(p) sync(p); redraw() end)
+			win.closed = function()
+				update = nil
+				joined:Disconnect(); left:Disconnect()
+				if held then stop() end
+				if rebinding == "Stare at" then rebinding = nil; refreshKeys() end
+			end
+			update = function() refresh(win) end
+			open.stare = win
+			Size.free("stare", frame, SW, SH, 240, 320)
+			sync()
+			paintMenu()
+			options["Menu corners"].set(options["Menu corners"].get())
+			if spots.stare then
+				local x, y = fit(frame, spots.stare[1], spots.stare[2])
+				frame.Position = UDim2.fromOffset(x, y)
+			end
+			redraw()
+		end
+		gui.Destroying:Connect(function() update = nil end)
+	end)()
 	local function openWindow(id)
 		if open[id] and open[id].frame.Parent then
 			return refresh(open[id])
 		end
 		open[id] = nil
 		if id == "fly" then fly.windowOpen = false end
-		if id == "executor" then buildExecutor() elseif id == "cfspeed" then buildCfSpeed() elseif id == "micup" then buildMicUp() elseif id == "clicker" then Clicker.build() elseif id == "spectate" then Watch.build() else build(id) end
+		if id == "executor" then buildExecutor() elseif id == "cfspeed" then buildCfSpeed() elseif id == "micup" then buildMicUp() elseif id == "clicker" then Clicker.build() elseif id == "spectate" then Watch.build() elseif id == "stare" then Stare.build() else build(id) end
 		return nil
 	end
 
@@ -6431,12 +6595,28 @@ end)()
 		return nil
 	end)
 	add("unmicup", "unmicup - close the Mic Up window", function() close("micup") end)
+	group = "Movement"
+	add("stareat", "stareat <player> - keep facing them (without a name: opens the stare window)", function(...)
+		local name = table.concat({...}, " ")
+		if name == "" then return openWindow("stare") end
+		local p = find(name)
+		if not p then return notify("Player not found") end
+		if p == player then return notify("That's you") end
+		fly.stareAt(p)
+		notify("Staring at "..p.Name)
+		return nil
+	end)
+	add("unstare", "unstare - stop staring, and close the stare window", function()
+		notify(fly.staring() and "Stopped staring" or "Not staring at anyone")
+		Stare.stop()
+		close("stare")
+	end)
 	group = "Menus and players"
 	add("unfps", "unfps - close the FPS window", function() close("fps") end)
 	add("unspeed", "unspeed - close the speed window", function() close("movement") end)
 	add("executor", "executor - a window to run your own Lua", function() openWindow("executor") end)
 	add("exec", "exec - same as executor", function() openWindow("executor") end)
-	add("spectate", "spectate <name> - spectate window (with a name: watches them right away)", function(...)
+	add("spectate", "spectate <player> - spectate window (with a name: watches them right away)", function(...)
 		local name = table.concat({...}, " ")
 		if name ~= "" then
 			local p = find(name)
@@ -6465,7 +6645,7 @@ end)()
 
 	option(optPage, 13, "Command windows", {"On","Off"}, function(v)
 		windowsOn = v == "On"
-		if not windowsOn then for id in pairs(open) do if id ~= "fps" and id ~= "executor" and id ~= "movement" and id ~= "micup" and id ~= "clicker" and id ~= "spectate" then close(id) end end end
+		if not windowsOn then for id in pairs(open) do if id ~= "fps" and id ~= "executor" and id ~= "movement" and id ~= "micup" and id ~= "clicker" and id ~= "spectate" and id ~= "stare" then close(id) end end end
 	end)
 	options["Fly boost"] = { -- saved when it isn't the usual 1.5
 		get = function() return fly.boost ~= 1.5 and fly.boost or nil end,
@@ -6484,7 +6664,7 @@ end)()
 			spots = {}
 			if type(v) ~= "table" then return end
 			for id, xy in pairs(v) do
-				if (defs[id] or id == "executor" or id == "cfspeed" or id == "micup" or id == "clicker" or id == "spectate") and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then spots[id] = {tonumber(xy[1]), tonumber(xy[2])} end
+				if (defs[id] or id == "executor" or id == "cfspeed" or id == "micup" or id == "clicker" or id == "spectate" or id == "stare") and type(xy) == "table" and tonumber(xy[1]) and tonumber(xy[2]) then spots[id] = {tonumber(xy[1]), tonumber(xy[2])} end
 			end
 		end,
 	}
@@ -6854,9 +7034,171 @@ end)()
 	end)
 end)()
 
+---------------- Opening screen: Mobile or PC ----------------
+-- Shown until you pick one; the pick is saved. ;device (or Options) brings it back.
+--   Mobile: a small ; icon you can drag around, tap it to open and close the bar
+--   PC: a message that says which key opens the bar
+local Device: any = {}
+;(function()
+	local T = Enum.UserInputType
+	local ICON = 46
+	local picked: any, cover: any, iconSpot: any = nil, nil, nil -- "Mobile" or "PC"; the opening screen; where you left the icon
+	local function openKey() return keys.Open == K.Semicolon and ";" or keys.Open.Name end
+
+	local icon = make("TextButton", {Name="CommandBarIcon", Size=UDim2.fromOffset(ICON,ICON), Position=UDim2.new(0,14,0.35,0), Text=";", TextSize=28,
+		Visible=false, AutoButtonColor=false, Active=true, ZIndex=20}, gui)
+	local function placeIcon(x, y) -- keeps all of it on the screen
+		local screen = gui.AbsoluteSize
+		if screen.X > 100 then x, y = math.clamp(x, 0, screen.X - ICON), math.clamp(y, 0, screen.Y - ICON) end
+		icon.Position = UDim2.fromOffset(x, y)
+	end
+	local press: any -- {input, start, from, moved}: a finger on the icon
+	icon.InputBegan:Connect(function(i)
+		if i.UserInputType == T.Touch or i.UserInputType == T.MouseButton1 then
+			press = {input = i, start = i.Position, from = icon.AbsolutePosition, moved = false}
+		end
+	end)
+	track(UIS.InputChanged:Connect(function(i)
+		if not press or not (i == press.input or (press.input.UserInputType == T.MouseButton1 and i.UserInputType == T.MouseMovement)) then return end
+		local by = i.Position - press.start
+		if not press.moved and math.abs(by.X) + math.abs(by.Y) < 10 then return end -- still a tap
+		press.moved = true
+		placeIcon(press.from.X + by.X, press.from.Y + by.Y)
+	end))
+	track(UIS.InputEnded:Connect(function(i)
+		if not press or not (i == press.input or i.UserInputType == press.input.UserInputType) then return end
+		local moved = press.moved
+		press = nil
+		if moved then
+			iconSpot = {icon.Position.X.Offset, icon.Position.Y.Offset}
+		elseif bar.Visible then
+			input:ReleaseFocus()
+			input.Text, bar.Visible = "", false
+		else
+			openBar()
+			input:CaptureFocus() -- brings up the keyboard
+		end
+	end))
+	track(gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() -- the phone was turned
+		if iconSpot then placeIcon(iconSpot[1], iconSpot[2]) end
+	end))
+
+	local function closeCover()
+		if cover then cover:Destroy(); cover = nil end
+	end
+	local function use(device) -- without opening anything
+		picked = device
+		icon.Visible = device == "Mobile"
+		closeCover()
+	end
+	local function sayKey()
+		local text = 'Press "'..openKey()..'" to open the command bar'
+		notify(text)
+		task.delay(3, function() if gui.Parent and picked == "PC" and not bar.Visible then notify(text) end end) -- a message only stays 3 seconds
+	end
+	local function pick(device)
+		use(device)
+		if device == "Mobile" then openBar() else sayKey() end
+	end
+
+	Device.ask = function()
+		closeCover()
+		settings.Visible, bar.Visible = false, false
+		cover = make("Frame", {Name="CommandBarStart", Size=UDim2.new(1,0,1,200), Position=UDim2.fromOffset(0,-100), BackgroundTransparency=0.35,
+			BorderSizePixel=0, Active=true, ZIndex=50}, gui)
+		local box = make("Frame", {Size=UDim2.fromOffset(320,206), Position=UDim2.new(0.5,-160,0.5,-103)}, cover)
+		make("TextLabel", {Size=UDim2.new(1,0,0,32), Text="Command Bar", TextSize=16}, box)
+		make("TextLabel", {Size=UDim2.new(1,-20,0,24), Position=UDim2.fromOffset(10,38), Text="What are you playing on?", TextSize=14,
+			BackgroundTransparency=1, BorderSizePixel=0}, box)
+		local function choice(x, name)
+			local b = make("TextButton", {Size=UDim2.fromOffset(140,124), Position=UDim2.fromOffset(x,70), Text="", AutoButtonColor=false}, box)
+			make("TextLabel", {Size=UDim2.new(1,0,0,28), Position=UDim2.new(0,0,1,-34), Text=name, TextSize=16, BackgroundTransparency=1, BorderSizePixel=0}, b)
+			b.Activated:Connect(function() pick(name) end)
+			return b
+		end
+		local phone, pc = choice(14, "Mobile"), choice(166, "PC")
+		-- the pictures, drawn with outlines
+		make("Frame", {Size=UDim2.fromOffset(36,64), Position=UDim2.fromOffset(52,16)}, phone)
+		make("Frame", {Size=UDim2.fromOffset(28,46), Position=UDim2.fromOffset(56,22)}, phone)
+		make("Frame", {Size=UDim2.fromOffset(10,2), Position=UDim2.fromOffset(65,74)}, phone)
+		make("Frame", {Size=UDim2.fromOffset(82,50), Position=UDim2.fromOffset(29,16)}, pc)
+		make("Frame", {Size=UDim2.fromOffset(10,8), Position=UDim2.fromOffset(65,68)}, pc)
+		make("Frame", {Size=UDim2.fromOffset(40,3), Position=UDim2.fromOffset(50,78)}, pc)
+		paintMenu()
+		options["Menu corners"].set(options["Menu corners"].get())
+	end
+	Device.start = function() -- when the script starts, after your settings are loaded
+		if not picked then Device.ask() elseif picked == "PC" then sayKey() end
+	end
+	track(bar:GetPropertyChangedSignal("Visible"):Connect(function()
+		if cover and bar.Visible then use("PC") end -- opened it with the key: that answers the question
+	end))
+
+	---- The same choice inside Roblox's own menu (Esc), at the bottom left. It has its own screen so it can sit on top of that menu,
+	---- which only works when the bar is in CoreGui: Roblox draws its menu over everything in PlayerGui.
+	local guiService = game:GetService("GuiService")
+	local menuScreen: any = Instance.new("ScreenGui")
+	menuScreen.Name, menuScreen.ResetOnSpawn, menuScreen.DisplayOrder, menuScreen.Enabled = "CommandBarMenu", false, 2000000000, false
+	menuScreen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	placeGui(menuScreen)
+	gui.Destroying:Connect(function() menuScreen:Destroy() end)
+	local panel = make("Frame", {Size=UDim2.fromOffset(204,72), Position=UDim2.new(0,14,1,-86), Active=true}, menuScreen)
+	make("TextLabel", {Size=UDim2.new(1,0,0,28), Text="Command Bar", TextSize=13, BackgroundTransparency=1, BorderSizePixel=0}, panel)
+	local choices: any = {}
+	local later: any -- picked in the menu: the bar or the message waits until the menu is closed
+	local function paintPanel()
+		for _, o in ipairs(menuScreen:GetDescendants()) do
+			if o:IsA("UIStroke") then o.Color = fg
+			elseif o:IsA("GuiObject") then
+				local on = choices[picked] == o -- the current one is filled in
+				o.BackgroundColor3 = on and fg or bg
+				if not o:IsA("Frame") then o.TextColor3 = on and bg or fg end
+			end
+		end
+	end
+	for n, name in ipairs({"PC","Mobile"}) do
+		choices[name] = make("TextButton", {Size=UDim2.fromOffset(90,32), Position=UDim2.fromOffset(8 + (n-1) * 98,32), Text=name, TextSize=14,
+			AutoButtonColor=false}, panel)
+		choices[name].Activated:Connect(function()
+			if name ~= picked then later = name end
+			use(name)
+			paintPanel()
+		end)
+	end
+	local function menuOpened()
+		paintPanel()
+		menuScreen.Enabled = true
+	end
+	track(guiService.MenuOpened:Connect(menuOpened))
+	track(guiService.MenuClosed:Connect(function()
+		menuScreen.Enabled = false
+		local device = later
+		later = nil
+		if device then pick(device) end
+	end))
+	if guiService.MenuIsOpen then menuOpened() end
+
+	options["Device"] = {
+		get = function() return picked end,
+		set = function(v) if v == "Mobile" or v == "PC" then use(v) end end,
+	}
+	options["Icon spot"] = {
+		get = function() return iconSpot end,
+		set = function(v)
+			if type(v) == "table" and tonumber(v[1]) and tonumber(v[2]) then
+				iconSpot = {tonumber(v[1]), tonumber(v[2])}
+				placeIcon(iconSpot[1], iconSpot[2])
+			end
+		end,
+	}
+	row(optPage, 16, "Choose Mobile or PC again").Activated:Connect(Device.ask)
+	group = "Menus and players"
+	add("device", "device - choose Mobile or PC again", Device.ask)
+end)()
+
 ---------------- Sections ----------------
 for title, names in pairs({
-	["Menus and players"] = "help settings customize theme tp view unview spectate unspectate follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec antivcb fps unfps closewindows antiafk unantiafk executor exec lagcheck joins unjoins friends uptime timer volume fpscap autoclicker unautoclicker",
+	["Menus and players"] = "help settings customize theme tp view unview spectate unspectate follow unfollow age id dist players count ping coords rejoin serverhop hop autoexec antivcb fps unfps closewindows antiafk unantiafk executor exec lagcheck joins unjoins friends uptime timer volume fpscap autoclicker unautoclicker device",
 	["ESP"] = "esp unesp espteam unespteam chams unchams espoutline unespoutline espnames unespnames esphealth unesphealth esptransparent unesptransparent hide unhide permhide unpermhide permmute unpermmute permlist locate unlocate mm2 mm2esp unmm2esp mm2gun unmm2gun mm2roles",
 	["Movement"] = "speed unspeed cfspeed uncfspeed guicfspeed unguicfspeed jump hipheight gravity fly unfly sfly unsfly noclip clip antifling unantifling sit unsit infjump uninfjump fakefling fakeout airwalk unairwalk autojump unautojump refresh stareat unstare leap freeze unfreeze spin unspin stun unstun sprint walk moon normal reset",
 	["Teleport"] = "savepos loadpos clicktp unclicktp ftp unftp back up spawn topos glide unglide setwp wp wps delwp micup unmicup",
@@ -7124,7 +7466,7 @@ local waitsForMore
 	local needs = set("setwp wp delwp topos theme timer volume fpscap") -- nothing to do without it
 	local values = set("speed jump hipheight gravity fov zoom time hslead hsoffset") -- typed in full without a number: the normal value
 	waitsForMore = function(name, completed) -- completed: autocomplete finished the name for you
-		if not labels[name] or name == "unlocate" or name == "spectate" then return false end -- alone: everyone, or the window
+		if not labels[name] or name == "unlocate" or name == "spectate" or name == "stareat" then return false end -- alone: everyone, or the window
 		return labels[name].usage:find("<player", 1, true) ~= nil or needs[name] or (completed and values[name]) or false
 	end
 end)()
@@ -7182,6 +7524,7 @@ track(UIS.InputBegan:Connect(function(i, processed)
 		return
 	end
 	if processed or isTyping() then return end
+	if i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= NONE and i.KeyCode == keys["Stare at"] and fly.stareKey then fly.stareKey() end
 	if i.UserInputType == Enum.UserInputType.MouseButton1 then
 		if clickTp and root() then
 			local mouse = player:GetMouse()
@@ -7367,7 +7710,8 @@ end)
 
 task.spawn(function()
 	loadSettings() -- use your saved settings on start
-	notify("Command bar loaded in "..guiHome..(guiHome == "PlayerGui" and " (CoreGui blocked)" or "").." - press "..keys.Open.Name)
+	print("[CommandBar] Loaded in "..guiHome..(guiHome == "PlayerGui" and " (CoreGui blocked)" or ""))
+	Device.start() -- the opening screen, or which key opens the bar
 	task.spawn(runAuto)
 	autoSaveLoop()
 end)
