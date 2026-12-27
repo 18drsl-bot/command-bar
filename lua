@@ -214,8 +214,10 @@ end
 local function addReset(control, reset)
 	local size = control.Size - UDim2.fromOffset(62, 0)
 	control.Size = size
-	make("TextButton", {Size=UDim2.new(0,56,0,size.Y.Offset), Position=control.Position + UDim2.new(size.X.Scale,size.X.Offset+6,0,0),
-		Text="Reset", TextSize=13}, control.Parent).Activated:Connect(reset)
+	local b = make("TextButton", {Size=UDim2.new(0,56,0,size.Y.Offset), Position=control.Position + UDim2.new(size.X.Scale,size.X.Offset+6,0,0),
+		Text="Reset", TextSize=13}, control.Parent)
+	b.Activated:Connect(reset)
+	return b
 end
 refreshKeys = function()
 	for action, b in pairs(keyButtons) do b.Text = action.." key: "..(keys[action] == NONE and "None" or keys[action].Name) end
@@ -430,6 +432,8 @@ local function paintMenu()
 		end
 	end
 	paintTabs()
+	local auto = options["Auto exec"]
+	if auto then auto.paint() end
 end
 option(optPage, 1, "Menu theme", {"Black","White","Match bar"}, function(v) menuTheme = v; paintMenu() end)
 option(optPage, 2, "Fly speed", {50,100,200,25}, function(v) flySpeed = v end)
@@ -6156,6 +6160,25 @@ end)()
 		end
 		gui.Destroying:Connect(function() update = nil; stop() end)
 	end)()
+	-- Lists of players are blue, so you can tell them from the buttons around them. The picked ones are bright blue.
+	local PLAYER_BLUE = Color3.fromRGB(60, 125, 255)
+	local function paintPlayers(list, rows, isPicked)
+		list.BackgroundColor3 = bg:Lerp(PLAYER_BLUE, 0.15)
+		list:FindFirstChildOfClass("UIStroke").Color = PLAYER_BLUE
+		for p, b in pairs(rows) do
+			local picked = isPicked(p)
+			local back, front = picked and PLAYER_BLUE or bg:Lerp(PLAYER_BLUE, 0.35), picked and WHITE or fg
+			if b.BackgroundColor3 ~= back or b.TextColor3 ~= front then -- also after the menu theme repainted it
+				b.BackgroundColor3, b.TextColor3 = back, front
+				for _, o in ipairs(b:GetDescendants()) do
+					if o:IsA("TextLabel") then o.TextColor3, o.BackgroundColor3 = front, back
+					elseif o:IsA("ImageLabel") then o.BackgroundColor3 = back
+					elseif o:IsA("UIStroke") then o.Color, o.Thickness = picked and WHITE or PLAYER_BLUE, picked and 2 or 1 end
+				end
+			end
+		end
+	end
+
 	-- Spectating (;spectate, ;view): the camera stays on someone, also after they or you respawn, until you stop or they leave
 	local Watch = {}
 	;(function()
@@ -6242,10 +6265,10 @@ end)()
 			for n, name in ipairs({"All","Friends"}) do
 				tabs[name] = make("TextButton", {Size=UDim2.new(0.5,-11,0,26), Position=UDim2.new((n-1)*0.5, n == 1 and 8 or 3, 0, 136), Text=name, TextSize=13}, body)
 			end
-			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,168), Size=UDim2.new(1,-16,1,-232), BorderSizePixel=0,
+			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,168), Size=UDim2.new(1,-16,1,-232),
 				CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=6}, body)
 			make("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, list)
-			make("UIPadding", {PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,2), PaddingLeft=UDim.new(0,2), PaddingRight=UDim.new(0,10)}, list)
+			make("UIPadding", {PaddingTop=UDim.new(0,6), PaddingBottom=UDim.new(0,6), PaddingLeft=UDim.new(0,6), PaddingRight=UDim.new(0,12)}, list)
 			local none = make("TextLabel", {Size=UDim2.new(1,0,0,30), LayoutOrder=1000000, BorderSizePixel=0, Text="", TextSize=13}, list)
 			local stopButton = make("TextButton", {Position=UDim2.new(0,8,1,-58), Size=UDim2.new(1,-16,0,34), Text="Stop Spectating", TextSize=14}, body)
 
@@ -6266,12 +6289,6 @@ end)()
 				none.Text = words ~= "" and "Nobody found" or tab == "Friends" and "No friends here" or "Nobody else is here"
 				tabs.All.Text, tabs.Friends.Text = "All ("..#order..")", "Friends ("..mine..")"
 				online.Text = (#order + 1).." online"
-			end
-			local function paintRow(b)
-				b.BackgroundColor3 = bg
-				for _, o in ipairs(b:GetDescendants()) do
-					if o:IsA("TextLabel") then o.TextColor3 = fg elseif o:IsA("UIStroke") then o.Color = fg elseif o:IsA("ImageLabel") then o.BackgroundColor3 = bg end
-				end
 			end
 			local function sync(leaving) -- rows for everyone in the server
 				if not alive then return end
@@ -6295,7 +6312,6 @@ end)()
 						text(b, UDim2.fromOffset(46,22), UDim2.new(1,-70,0,15), "@"..p.Name, 11, {TextTransparency=0.35})
 						text(b, UDim2.new(1,-22,0,0), UDim2.new(0,16,1,0), ">", 14)
 						b.Activated:Connect(function() if target == p then stop() else start(p) end end)
-						paintRow(b)
 						rows[p] = b
 					end
 					b.LayoutOrder = n
@@ -6342,8 +6358,8 @@ end)()
 				nowFace:FindFirstChildOfClass("UICorner").CornerRadius = round
 				for p, b in pairs(rows) do
 					b:FindFirstChildOfClass("ImageLabel"):FindFirstChildOfClass("UICorner").CornerRadius = round
-					b:FindFirstChildOfClass("UIStroke").Thickness = p == target and 3 or 1 -- a thick border: this one
 				end
+				paintPlayers(list, rows, function(p) return p == target end)
 			end)
 			local joined = Players.PlayerAdded:Connect(function() sync(); askFriends() end)
 			local left = Players.PlayerRemoving:Connect(function(p) sync(p) end)
@@ -6374,58 +6390,187 @@ end)()
 			task.spawn(askFriends)
 		end
 	end)()
-	-- The stare window (;stareat): pick someone, or press the Stare at key (E by default) to face whoever is nearest.
+	-- The stare window (;stareat). The Stare at key (E by default) faces the people highlighted in the list (the closest of
+	-- them, switching as they move), or whoever is nearest when nobody is highlighted. Clicking a name, Set typed target and
+	-- ;stareat <player> highlight people.
 	-- The key only works while the window is open, or to stop. Closing the window keeps you staring; ;unstare stops.
 	local Stare: any = {}
 	;(function()
-		local MODES = {"Click Stare", "Hold Stare"} -- click: press to start, press again to stop; hold: only while the key is down
-		local mode, held = MODES[1], false
+		-- Two separate questions, so the buttons can't get in each other's way:
+		--   WHEN (Mode): Click Stare: the key switches it on and off. Hold Stare: on only while the key is down.
+		--   WHO (Camera stare): Yes: whoever your camera points at. No: the closest highlighted person, or the nearest player.
+		-- They only disagree about whether looking at someone is enough. The star says which one gets its way:
+		--   star on Mode: never without the key. Star on Camera stare: looking is enough, the key works as well.
+		--   No star: Hold Stare needs the key, Click Stare doesn't (the key switches it off and on).
+		-- Everything below only changes the settings here; pickTarget() and apply() are the only place that starts or stops staring.
+		local MODES = {"Click Stare", "Hold Stare"}
+		local mode, byLook = MODES[1], false
+		local star: any -- "Mode", "Camera" or nil
+		local on, held = false, false -- switched on; and by a key that is still down
+		local chosen: any = {} -- [player] = true: the highlighted people
+		local found: any -- who the key found when nobody was highlighted
+		local pinned = false -- started by ;stareat <player>: goes on wherever you look
 		local update: any -- redraws the window, if it is open
 		local function redraw() if update then update() end end
-		local function start(p)
-			fly.stareAt(p)
-			redraw()
+		local function distance(p)
+			local r, them = root(), p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+			return r and them and (them.Position - r.Position).Magnitude or math.huge
 		end
-		local function stop()
-			held = false
-			fly.stopStare()
-			redraw()
+		local function closest() -- of the highlighted people; someone without a body only when there's nobody else
+			local best, least = nil, math.huge
+			for p in pairs(chosen) do
+				local far = distance(p)
+				if not best or far < least then best, least = p, far end
+			end
+			return best, least
 		end
-		local function nearest()
-			local r = root()
+		local function nearest() -- of everyone who is alive
 			local best, least = nil, math.huge
 			for _, p in ipairs(Players:GetPlayers()) do
 				local h = p ~= player and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-				local them = h and h.Health > 0 and p.Character:FindFirstChild("HumanoidRootPart")
-				local far = r and them and (them.Position - r.Position).Magnitude
-				if far and far < least then best, least = p, far end
+				local far = h and h.Health > 0 and distance(p) or math.huge
+				if far < least then best, least = p, far end
 			end
 			return best
 		end
+		local function seen() -- the player closest to the middle of your screen (only highlighted ones, if there are any), or nil
+			local cam, now = workspace.CurrentCamera, fly.staring()
+			if not cam or cam.CameraSubject ~= hum() or freecam.on then return nil end -- the camera is somewhere else
+			local eye, look = cam.CFrame.Position, cam.CFrame.LookVector
+			local picky = next(chosen) ~= nil
+			local best, least = nil, 15 -- degrees from the middle
+			for _, p in ipairs(Players:GetPlayers()) do
+				local h = p ~= player and (chosen[p] or not picky) and p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+				local them = h and h.Health > 0 and p.Character:FindFirstChild("HumanoidRootPart")
+				local gap = them and them.Position - eye
+				if gap and gap.Magnitude > 0.1 and (picky or gap.Magnitude < 250) then
+					local off = math.deg(math.acos(math.clamp(look:Dot(gap.Unit), -1, 1)))
+					if p == now then off = off - 5 end -- a little sticky, or it would flicker between two people
+					if off < least then best, least = p, off end
+				end
+			end
+			return best
+		end
+		local function cameraOn() return byLook and open.stare ~= nil and not pinned end
+		local function looking() return cameraOn() and star ~= "Camera" end -- the key says when, your camera says who
+		local function layered() return cameraOn() and star == "Camera" end -- looking is enough by itself, the key comes second
+		local function byKey() -- who the key (or a clicked name) stares at
+			if not on then return nil end
+			local now = fly.staring()
+			if next(chosen) then
+				local best, far = closest()
+				if chosen[now] and far > distance(now) - 2 then return now end -- 2 studs closer, or it would flicker between two
+				return best
+			end
+			return found
+		end
+		local function pickTarget()
+			if layered() then return seen() or byKey() end
+			if not on then return nil end
+			local now = fly.staring()
+			if looking() then
+				local p = seen()
+				if p or not (held or star == "Mode") then return p end
+				if now and (chosen[now] or not next(chosen)) then return now end -- the key asked for it: keep them until you look at someone else
+				return closest() or nearest()
+			end
+			return byKey()
+		end
+		local function apply()
+			local p = pickTarget()
+			if p ~= fly.staring() then
+				if p then fly.stareAt(p) else fly.stopStare() end
+			end
+			redraw()
+		end
+		local function switch(value) -- on or off, from scratch
+			on, held, pinned, found = value, false, false, nil
+			apply()
+		end
+		local function rest() -- how it is when you do nothing: with Camera stare in Click Stare it is on by itself
+			pinned = false
+			switch(looking() and star ~= "Mode" and mode == MODES[1])
+		end
+		local function choose(p, add) -- highlights someone, or takes the highlight away
+			chosen[p] = add or nil
+			if not looking() then
+				if not next(chosen) then return switch(false) end
+				if add and mode == MODES[1] then on, found = true, nil end -- in Hold Stare the key starts it
+			end
+			apply()
+			return nil
+		end
+		local wait = 0
+		track(RunService.Heartbeat:Connect(timed("Stare (who to stare at)", function(dt)
+			wait = wait + (dt or 0)
+			if wait < 0.1 or not (on or layered()) then return end
+			wait = 0
+			if held and not UIS:IsKeyDown(keys["Stare at"]) then return rest() end -- let go while Roblox wasn't looking (alt-tab, a menu)
+			local before = fly.staring()
+			if pickTarget() ~= before then apply() end
+			return nil
+		end)))
+		track(Players.PlayerRemoving:Connect(function(p)
+			local was = chosen[p] or p == found
+			chosen[p] = nil
+			if not was then return end
+			if not next(chosen) and not looking() then return rest() end
+			apply()
+			return nil
+		end))
 		fly.stareKey = function() -- the Stare at key went down
 			if freecam.on then return end -- E flies the free cam up
-			if fly.staring() and not held then return stop() end
-			if not open.stare then return end
-			local p = nearest()
-			if not p then return notify("Nobody to stare at") end
-			held = mode == MODES[2]
-			start(p)
+			if not (open.stare or next(chosen) or on) then return end
+			if mode == MODES[1] and on then return switch(false) end
+			on, held, pinned = true, mode == MODES[2], false
+			found = not next(chosen) and nearest() or nil
+			if not looking() and not next(chosen) and not found then
+				rest()
+				return notify("Nobody to stare at")
+			end
+			apply()
 			return nil
 		end
 		track(UIS.InputEnded:Connect(function(i)
-			if held and i.UserInputType == T.Keyboard and i.KeyCode == keys["Stare at"] then stop() end
+			if held and i.UserInputType == T.Keyboard and i.KeyCode == keys["Stare at"] then switch(false) end
 		end))
+		track(UIS.WindowFocusReleased:Connect(function() if held then switch(false) end end))
+		tabResets["Movement"] = (function(old) return function() switch(false); old() end end)(tabResets["Movement"])
 		options["Stare mode"] = { -- saved unless it is the usual one
 			get = function() return mode ~= MODES[1] and mode or nil end,
 			set = function(v)
 				mode = v == MODES[2] and v or MODES[1]
-				redraw()
+				rest()
+			end,
+		}
+		options["Camera stare"] = { -- saved unless it is No
+			get = function() return byLook or nil end,
+			set = function(v)
+				byLook = v == true
+				rest()
 			end,
 		}
 
-		Stare.stop = stop
+		options["Stare star"] = {
+			get = function() return star end,
+			set = function(v)
+				star = (v == "Mode" or v == "Camera") and v or nil
+				rest()
+			end,
+		}
+
+		Stare.stop = function()
+			chosen = {}
+			switch(false)
+		end
+		Stare.at = function(people) -- ;stareat: exactly these, right away with every setting
+			chosen = {}
+			for _, p in ipairs(people) do chosen[p] = true end
+			on, held, pinned, found = true, false, true, nil
+			apply()
+		end
 		Stare.build = function()
-			local SW, SH = 290, 410
+			local SW, SH = 290, 448
 			local frame = make("Frame", {Name="CommandWindow", Size=UDim2.fromOffset(SW, SH), Position=UDim2.new(0, 12, 0.5, -SH/2), Active=true}, gui)
 			local head = make("TextLabel", {Size=UDim2.new(1,-TOP,0,TOP), Text="  Stare at - drag here", TextSize=14,
 				TextXAlignment=Enum.TextXAlignment.Left, Active=true}, frame)
@@ -6438,10 +6583,10 @@ end)()
 			end)
 			local search = make("TextBox", {Position=UDim2.fromOffset(8,TOP+8), Size=UDim2.new(1,-16,0,32), Text="", PlaceholderText="Search players...",
 				PlaceholderColor3=GRAY, ClearTextOnFocus=false, TextSize=13}, frame)
-			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,TOP+48), Size=UDim2.new(1,-16,1,-TOP-222), BorderSizePixel=0,
+			local list = make("ScrollingFrame", {Position=UDim2.fromOffset(8,TOP+48), Size=UDim2.new(1,-16,1,-TOP-260),
 				CanvasSize=UDim2.new(), AutomaticCanvasSize=Enum.AutomaticSize.Y, ScrollBarThickness=6}, frame)
 			make("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, list)
-			make("UIPadding", {PaddingTop=UDim.new(0,2), PaddingBottom=UDim.new(0,2), PaddingLeft=UDim.new(0,2), PaddingRight=UDim.new(0,10)}, list)
+			make("UIPadding", {PaddingTop=UDim.new(0,6), PaddingBottom=UDim.new(0,6), PaddingLeft=UDim.new(0,6), PaddingRight=UDim.new(0,12)}, list)
 			local none = make("TextLabel", {Size=UDim2.new(1,0,0,30), LayoutOrder=1000000, BorderSizePixel=0, Text="Nobody found", TextSize=13}, list)
 			local function bottomButton(up, text, fn)
 				local b = make("TextButton", {Position=UDim2.new(0,8,1,-up), Size=UDim2.new(1,-16,0,32), Text=text, TextSize=14}, frame)
@@ -6476,8 +6621,7 @@ end)()
 					if not rows[p] then
 						local b = make("TextButton", {Size=UDim2.new(1,0,0,32), Text=p.DisplayName.."  (@"..p.Name..")", TextSize=13,
 							TextTruncate=Enum.TextTruncate.AtEnd, BackgroundColor3=bg, TextColor3=fg}, list)
-						b:FindFirstChildOfClass("UIStroke").Color = fg
-						b.Activated:Connect(function() if fly.staring() == p then stop() else held = false; start(p) end end)
+						b.Activated:Connect(function() choose(p, not chosen[p]) end)
 						rows[p] = b
 					end
 					rows[p].LayoutOrder = n
@@ -6490,24 +6634,35 @@ end)()
 			local function typed() -- stares at who you typed: the first one in the list that fits
 				if not search.Text:find("%S") then return notify("Type a name in the search first") end
 				for _, p in ipairs(order) do
-					if rows[p].Visible then
-						held = false
-						return start(p)
-					end
+					if rows[p].Visible then return choose(p, true) end
 				end
 				return notify("Player not found")
 			end
 			search:GetPropertyChangedSignal("Text"):Connect(function() list.CanvasPosition = Vector2.zero; filter() end)
 			search.FocusLost:Connect(function(enter) if enter then typed() end end)
-			bottomButton(166, "Set typed target", typed)
-			local keyButton = bottomButton(128, "", function()
+			bottomButton(204, "Set typed target", typed)
+			local keyButton = bottomButton(166, "", function()
 				rebinding = rebinding ~= "Stare at" and "Stare at" or nil -- clicking again cancels
 				refreshKeys()
 			end)
-			local modeButton = bottomButton(90, "", function()
-				if held then stop() end
+			local modeButton = bottomButton(128, "", function()
 				mode = mode == MODES[1] and MODES[2] or MODES[1]
+				rest()
 			end)
+			local cameraButton = bottomButton(90, "", function()
+				byLook = not byLook
+				rest()
+			end)
+			local stars: any = {}
+			for name, b in pairs({Mode = modeButton, Camera = cameraButton}) do -- which of the two goes first
+				stars[name] = make("TextButton", {Position=b.Position, Size=UDim2.fromOffset(32,32), Text="☆", TextSize=18}, frame)
+				stars[name].Activated:Connect(function()
+					star = star ~= name and name or nil
+					rest()
+				end)
+				b.Position += UDim2.fromOffset(38, 0)
+				b.Size -= UDim2.fromOffset(38, 0)
+			end
 			local hint = make("TextLabel", {Position=UDim2.new(0,8,1,-54), Size=UDim2.new(1,-16,0,34), Text="", TextSize=12, TextWrapped=true,
 				BackgroundTransparency=1, BorderSizePixel=0, TextTransparency=0.35, TextXAlignment=Enum.TextXAlignment.Left}, frame)
 
@@ -6517,25 +6672,43 @@ end)()
 				local name = key ~= NONE and key.Name or nil
 				keyButton.Text = rebinding == "Stare at" and "Press a key..." or "Keybind: "..(name or "None")
 				modeButton.Text = "Mode: "..mode
-				if now then
-					hint.Text = "Staring at "..now.DisplayName..". "..(held and "Let go of "..(name or "the key").." to stop."
-						or name and "Press "..name.." or click them again to stop." or "Click them again to stop.")
-				else
-					hint.Text = (name and (mode == MODES[2] and "Hold " or "Press ")..name.." to face the nearest player, or choose one." or "Choose someone to stare at.")
+				cameraButton.Text = "Camera stare: "..(byLook and "Yes" or "No")
+				local count, one = 0, nil
+				for p in pairs(chosen) do count, one = count + 1, p end
+				local who = count == 0 and "the nearest player" or count == 1 and one.DisplayName or "the closest of the "..count.." you picked"
+				local whom = count == 0 and "someone" or count == 1 and one.DisplayName or "someone you picked"
+				local hold = mode == MODES[2]
+				for which, b in pairs(stars) do
+					b.Text, b.TextColor3 = star == which and "★" or "☆", star == which and Color3.fromRGB(255, 200, 50) or fg
 				end
-				for p, b in pairs(rows) do b:FindFirstChildOfClass("UIStroke").Thickness = p == now and 3 or 1 end -- a thick border: this one
+				if layered() then
+					hint.Text = now and "Staring at "..now.DisplayName..". Looking is enough, "..(name or "the key").." comes second."
+						or "Look at "..whom..(name and (hold and " or hold " or " or press ")..name or "").." to stare."
+				elseif now then
+					hint.Text = "Staring at "..now.DisplayName.."."..(held and " Let go of "..(name or "the key").." to stop." or looking() and star ~= "Mode" and " Look away to stop."
+						or name and " Press "..name.." to stop." or "")
+				elseif not name then
+					hint.Text = looking() and star ~= "Mode" and not hold and "Look at "..whom.." to stare." or hold and "Set a keybind to use Hold Stare." or "Choose someone to stare at."
+				elseif looking() then
+					hint.Text = hold and "Hold "..name.." and look at "..whom.." to stare." or star == "Mode" and "Look at "..whom.." and press "..name.." to stare."
+						or on and "Look at "..whom.." to stare. Press "..name.." to turn it off."
+						or "Camera stare is off. Press "..name.." to turn it on."
+				else
+					hint.Text = (hold and "Hold " or "Press ")..name.." to face "..who..(count > 0 and "." or ", or choose some.")
+				end
+				paintPlayers(list, rows, function(p) return chosen[p] == true end)
 			end)
 			local joined = Players.PlayerAdded:Connect(function() sync(); redraw() end)
 			local left = Players.PlayerRemoving:Connect(function(p) sync(p); redraw() end)
 			win.closed = function()
 				update = nil
 				joined:Disconnect(); left:Disconnect()
-				if held then stop() end
+				if held or byLook and not pinned then switch(false) end
 				if rebinding == "Stare at" then rebinding = nil; refreshKeys() end
 			end
 			update = function() refresh(win) end
 			open.stare = win
-			Size.free("stare", frame, SW, SH, 240, 320)
+			Size.free("stare", frame, SW, SH, 240, 358)
 			sync()
 			paintMenu()
 			options["Menu corners"].set(options["Menu corners"].get())
@@ -6543,7 +6716,7 @@ end)()
 				local x, y = fit(frame, spots.stare[1], spots.stare[2])
 				frame.Position = UDim2.fromOffset(x, y)
 			end
-			redraw()
+			if byLook and not on then rest() else apply() end
 		end
 		gui.Destroying:Connect(function() update = nil end)
 	end)()
@@ -6596,14 +6769,21 @@ end)()
 	end)
 	add("unmicup", "unmicup - close the Mic Up window", function() close("micup") end)
 	group = "Movement"
-	add("stareat", "stareat <player> - keep facing them (without a name: opens the stare window)", function(...)
+	add("stareat", "stareat <player> - keep facing them, or a few: bob, amy (without a name: opens the stare window)", function(...)
 		local name = table.concat({...}, " ")
 		if name == "" then return openWindow("stare") end
-		local p = find(name)
-		if not p then return notify("Player not found") end
-		if p == player then return notify("That's you") end
-		fly.stareAt(p)
-		notify("Staring at "..p.Name)
+		local people, names = {}, {}
+		for part in name:gmatch("[^,]+") do -- more than one: ;stareat bob, amy
+			local p = find((part:gsub("^%s+", ""):gsub("%s+$", "")))
+			if not p then return notify("Player not found: "..part) end
+			if not table.find(people, p) then
+				table.insert(people, p)
+				table.insert(names, p.Name)
+			end
+		end
+		if #people == 0 then return notify("Player not found") end
+		Stare.at(people)
+		notify("Staring at "..table.concat(names, ", ")..(#people > 1 and " (whoever is closest)" or ""))
 		return nil
 	end)
 	add("unstare", "unstare - stop staring, and close the stare window", function()
@@ -7256,6 +7436,7 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 	local buttons, matches, selected = {}, {}, 1 -- each match: text = what is shown, fill = what picking it types
 	local shownFor
 
+	local BLUE = Color3.fromRGB(60, 125, 255)
 	local function paint()
 		list.BackgroundColor3, listStroke.Color = look.bg, look.accent
 		for i, b in ipairs(buttons) do
@@ -7263,7 +7444,11 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 			b.Visible = match ~= nil
 			if match then
 				b.Text = "  "..match.text
-				b.BackgroundColor3, b.TextColor3 = on and look.text or look.bg, on and look.bg or look.text
+				if match.player then -- players are blue here too, like in the windows
+					b.BackgroundColor3, b.TextColor3 = on and BLUE or look.bg:Lerp(BLUE, 0.35), on and WHITE or look.text
+				else
+					b.BackgroundColor3, b.TextColor3 = on and look.text or look.bg, on and look.bg or look.text
+				end
 			end
 		end
 	end
@@ -7281,7 +7466,7 @@ local finishText -- on Enter: swaps what you typed for the highlighted command o
 		if quickFirst and #quick > 0 then matches = quick end
 		for _, p in ipairs(matchPlayers(typed)) do
 			if #matches >= MAX then break end
-			table.insert(matches, {text=p.DisplayName.." (@"..p.Name..")", fill=word.." "..p.Name})
+			table.insert(matches, {text=p.DisplayName.." (@"..p.Name..")", fill=word.." "..p.Name, player=true})
 		end
 		if not (quickFirst and #quick > 0) then
 			for _, match in ipairs(quick) do
@@ -7608,11 +7793,50 @@ local runAuto
 	}
 	local on, extra = {}, ""
 	make("TextLabel", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,10), BorderSizePixel=0, TextSize=13,
-		TextWrapped=true, Text="Turned on every time the script runs. Click to switch."}, autoPage)
-	local buttons, antiFlingRow = {}, nil
+		TextWrapped=true, Text="Turned on every time the script runs. Gold = on. Click a star to keep it at the top."}, autoPage)
+	local GOLD = Color3.fromRGB(255, 200, 50)
+	local buttons, antiFlingRow, box = {}, nil, nil
+	local favorites: any = {} -- [command] = true: its star is on, so its row is at the top
+	local lines: any = {} -- every row that can be a favorite, in the usual order: {id, row, star, reset}
+	local function light(control, lit) -- gold when it runs by itself, your menu theme when it doesn't
+		control.BackgroundColor3, control.TextColor3 = lit and GOLD or bg, lit and BLACK or fg
+	end
+	local function arrange() -- favorites first, everything else below in the usual order
+		local place = 1 -- the text at the top is line 1
+		for pass = 1, 2 do
+			for _, line in ipairs(lines) do
+				local favorite = favorites[line.id] == true
+				if favorite == (pass == 1) then
+					place += 1
+					for _, o in ipairs({line.row, line.star, line.reset}) do
+						o.Position = UDim2.new(o.Position.X.Scale, o.Position.X.Offset, 0, 10 + (place - 1) * 42)
+					end
+					line.star.Text = favorite and "★" or "☆"
+					line.star.BackgroundColor3, line.star.TextColor3 = bg, favorite and GOLD or fg
+				end
+			end
+		end
+	end
+	local function addLine(id, control, reset) -- gives a row its Reset button and its star
+		local line = {id = id, row = control, reset = addReset(control, reset)}
+		line.star = make("TextButton", {Size=UDim2.new(0,34,0,34), Position=control.Position, Text="☆", TextSize=20}, control.Parent)
+		line.star.Activated:Connect(function()
+			favorites[id] = not favorites[id] or nil
+			arrange()
+		end)
+		control.Position += UDim2.fromOffset(40, 0)
+		control.Size -= UDim2.fromOffset(40, 0)
+		table.insert(lines, line)
+	end
 	local function paint()
-		for i, item in ipairs(list) do buttons[i].Text = item[1]..": "..(on[item[2]] and "On" or "Off") end
+		for i, item in ipairs(list) do
+			buttons[i].Text = item[1]..": "..(on[item[2]] and "On" or "Off")
+			light(buttons[i], on[item[2]])
+		end
 		antiFlingRow.Text = "Anti-fling: "..options["Anti-fling"].get().." (same as Options)"
+		light(antiFlingRow, options["Anti-fling"].get() == "On")
+		light(box, box.Text:find("%S") ~= nil)
+		arrange()
 	end
 	for i, item in ipairs(list) do
 		buttons[i] = row(autoPage, i + 1, "")
@@ -7620,7 +7844,7 @@ local runAuto
 			on[item[2]] = not on[item[2]] or nil
 			paint()
 		end)
-		addReset(buttons[i], function()
+		addLine(item[2], buttons[i], function()
 			on[item[2]] = nil
 			paint()
 		end)
@@ -7632,34 +7856,40 @@ local runAuto
 		o.set(o.get() == "On" and "Off" or "On")
 		paint()
 	end)
-	addReset(antiFlingRow, function()
+	addLine("antifling", antiFlingRow, function()
 		options["Anti-fling"].set(nil)
 		paint()
 	end)
 	make("TextLabel", {Size=UDim2.new(1,-20,0,24), Position=UDim2.new(0,10,0,10+n*42), BorderSizePixel=0, TextSize=13,
 		TextXAlignment=Enum.TextXAlignment.Left, Text="Also run these (split with ;)"}, autoPage)
-	local box = make("TextBox", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,36+n*42), Text="",
+	box = make("TextBox", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,36+n*42), Text="",
 		PlaceholderText="speed 30; fov 90", PlaceholderColor3=GRAY, ClearTextOnFocus=false, ClipsDescendants=true,
 		TextXAlignment=Enum.TextXAlignment.Left}, autoPage)
-	box.FocusLost:Connect(function() extra = box.Text end)
-	addReset(box, function() extra, box.Text = "", "" end)
+	box.FocusLost:Connect(function() extra = box.Text; paint() end)
+	addReset(box, function() extra, box.Text = "", ""; paint() end)
 	make("TextButton", {Size=UDim2.new(1,-20,0,34), Position=UDim2.new(0,10,0,80+n*42), Text="Turn all off"}, autoPage)
 		.Activated:Connect(function()
 			on, extra, box.Text = {}, "", ""
 			paint()
 		end)
-	autoTab.Activated:Connect(paint) -- Anti-fling may have changed in Options
+	autoPage:GetPropertyChangedSignal("Visible"):Connect(paint) -- Anti-fling may have changed in Options
 	options["Auto exec"] = { -- saved with the other options
+		paint = paint, -- called after the menu is repainted, which would lose the gold
 		get = function()
 			local names = {}
 			for cmd in pairs(on) do table.insert(names, cmd) end
 			table.sort(names)
-			return {on = names, extra = extra}
+			local stars = {}
+			for id in pairs(favorites) do table.insert(stars, id) end
+			table.sort(stars)
+			return {on = names, extra = extra, favorites = stars}
 		end,
 		set = function(value)
 			if type(value) ~= "table" then return end
 			on = {}
 			for _, cmd in ipairs(type(value.on) == "table" and value.on or {}) do on[cmd] = true end
+			favorites = {}
+			for _, id in ipairs(type(value.favorites) == "table" and value.favorites or {}) do favorites[id] = true end
 			extra = type(value.extra) == "string" and value.extra or ""
 			box.Text = extra
 			paint()
